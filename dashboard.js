@@ -14,7 +14,42 @@
     sessionStorage.removeItem("codraxUserRole");
     window.location.replace("login.html");
   }
+// Available to admin, instructor and student.
+const topbar = document.querySelector(".topbar");
 
+if (topbar) {
+  const themeButton = document.querySelector("#theme-toggle");
+
+  if (!topbar.querySelector('a[href="./index.html"], a[href="index.html"]')) {
+    const websiteLink = document.createElement("a");
+    websiteLink.href = "./index.html";
+    websiteLink.className = "top-chip";
+    websiteLink.textContent = "Website";
+    topbar.insertBefore(websiteLink, themeButton);
+  }
+
+  let logoutButton = document.querySelector("#logout-button");
+
+  if (!logoutButton) {
+    logoutButton = document.createElement("button");
+    logoutButton.id = "logout-button";
+    logoutButton.type = "button";
+    logoutButton.className = "top-chip";
+    logoutButton.textContent = "Log out";
+    topbar.insertBefore(logoutButton, themeButton);
+  }
+
+  logoutButton.addEventListener("click", () => {
+    [
+      "codraxAccessToken",
+      "codraxTokenType",
+      "codraxUserEmail",
+      "codraxUserRole"
+    ].forEach(key => sessionStorage.removeItem(key));
+
+    window.location.replace("./index.html");
+  });
+}
   let tokenClaims;
 
   try {
@@ -3387,6 +3422,11 @@ function adminStudentsPage() {
                     </div>
                   `).join("")
                 : `<p class="muted">No course enrollment.</p>`}
+
+            <button class="btn gray" type="button"
+                    data-delete-student="${esc(student.id)}">
+              Delete student
+            </button>
           </article>
         `;
       }).join("") || `<p class="empty">No students match this course.</p>`}
@@ -3694,10 +3734,37 @@ function adminInstructorsPage() {
             ${students.map(student => `
               <p class="muted"><strong>${esc(student.fullName)}</strong> · ${esc(student.email)}</p>
             `).join("") || '<p class="empty">No students found.</p>'}
-            <h4>Courses</h4>
-            ${courses.map(course => `
-              <p class="muted"><strong>${esc(course.name)}</strong> · ${esc(course.code)}</p>
-            `).join("") || '<p class="empty">No courses found.</p>'}
+           <h4>Students in the academy</h4>
+${students.map(student => `
+  <div class="access-row">
+    <div>
+      <strong>${esc(student.fullName)}</strong>
+      <small>${esc(student.email)}</small>
+    </div>
+    ${isAdmin ? `
+      <button class="btn gray" type="button"
+              data-delete-student="${esc(student.id)}">
+        Delete student
+      </button>
+    ` : ""}
+  </div>
+`).join("") || '<p class="empty">No students found.</p>'}
+
+<h4>Courses</h4>
+${courses.map(course => `
+  <div class="access-row">
+    <div>
+      <strong>${esc(course.name)}</strong>
+      <small>${esc(course.code)}</small>
+    </div>
+    ${isAdmin ? `
+      <button class="btn gray" type="button"
+              data-delete-course="${esc(course.id)}">
+        Delete course
+      </button>
+    ` : ""}
+  </div>
+`).join("") || '<p class="empty">No courses found.</p>'}
           </section>
 
           <h2 class="section-heading">Build the curriculum</h2>
@@ -4033,7 +4100,53 @@ if (isAdmin && event.target.id === "admin-instructors-batch") {
       document.addEventListener("click", async event => {
         const button = event.target.closest("button");
         if (!button) return;
+if (
+  isAdmin &&
+  (button.hasAttribute("data-delete-student") ||
+   button.hasAttribute("data-delete-course"))
+) {
+  const deletingStudent = button.hasAttribute("data-delete-student");
+  const id = Number(
+    deletingStudent
+      ? button.dataset.deleteStudent
+      : button.dataset.deleteCourse
+  );
 
+  if (!Number.isSafeInteger(id) || id <= 0) return;
+
+  const item = deletingStudent
+    ? adminStudents.find(row => Number(row.id) === id)
+    : adminCourses.find(row => Number(row.id) === id);
+
+  if (!item) return;
+
+  const kind = deletingStudent ? "student" : "course";
+  const name = deletingStudent ? item.fullName : item.name;
+
+  if (!window.confirm(
+    `Permanently delete ${kind} "${name}"? This cannot be undone.`
+  )) {
+    return;
+  }
+
+  button.disabled = true;
+
+  try {
+    await apiJson(
+      `/api/admin/${deletingStudent ? "students" : "courses"}/${id}`,
+      { method: "DELETE" }
+    );
+
+    await loadAdminData();
+    render();
+    toast(`${deletingStudent ? "Student" : "Course"} deleted.`);
+  } catch (error) {
+    button.disabled = false;
+    toast(`Cannot delete ${kind}: ${error.message}`);
+  }
+
+  return;
+}
         if (button.dataset.profileEdit && isStudent) {
           studentProfileEditingField = button.dataset.profileEdit;
           render();
