@@ -48,3 +48,40 @@ mentor booking rules and written payment/refund terms before enrolment.
 
 Email: codestart9989@gmail.com  
 Phone: +91 70754 05512
+
+
+# Codrax Academy dashboard bundle
+
+## Frontend files
+
+Keep these four files together and serve `dashboard.html` with Live Server:
+
+- `dashboard.html`: page structure
+- `dashboard.css`: layout, theme, and responsive styles
+- `dashboard.js`: role-specific pages and API interactions
+- `dashboard.config.js`: backend base URL
+
+Change the API base URL only in `dashboard.config.js` when the backend address changes.
+
+## Admin learner detail endpoint
+
+The Admin Performance page's “View learner details” button calls:
+
+`GET /api/admin/students/{studentId}/dashboard`
+
+It expects JSON with `studentId`, `studentName`, `studentEmail`, `enrollments`, `courseProgress`, `attendance`, `assignments`, and `supportRequests`. The matching DTO, service, and controller are in `backend/com/codestart/codraxacademy/`.
+
+Add this rule to `SecurityConfig` before `.anyRequest().denyAll()`:
+
+```java
+.requestMatchers(HttpMethod.GET, "/api/admin/students/**")
+.hasRole("ADMIN")
+```
+
+No database migration is needed. The service uses existing student, enrollment, attendance, assignment, submission, and support records.
+
+If `AdminStudentProgressResponse` already exists, do not create a duplicate. Ensure it has the field names used by the dashboard and the learner dashboard service.
+
+## Future updates
+
+Adding students, courses, batches, or lessons should come from backend data and should not require editing the dashboard. New features still need code, but the dashboard is separated by responsibility and no longer needs to be replaced as one large HTML file.
