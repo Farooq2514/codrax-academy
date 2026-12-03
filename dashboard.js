@@ -3730,10 +3730,7 @@ function adminInstructorsPage() {
                 <button class="btn" type="submit">Enroll student</button>
               </form>
             ` : ""}
-            <h4>Students in the academy</h4>
-            ${students.map(student => `
-              <p class="muted"><strong>${esc(student.fullName)}</strong> · ${esc(student.email)}</p>
-            `).join("") || '<p class="empty">No students found.</p>'}
+          
            <h4>Students in the academy</h4>
 ${students.map(student => `
   <div class="access-row">
