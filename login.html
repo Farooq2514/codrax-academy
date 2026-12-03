@@ -451,20 +451,20 @@
         ? payload.roles.map(role => String(role).replace(/^ROLE_/, ""))
         : [];
 
-      const routeByRole = {
-        ADMIN: {
-          path: "/api/students",
-          name: "student list"
-        },
-        INSTRUCTOR: {
-          path: "/api/assignments/pending-submissions",
-          name: "pending submissions"
-        },
-        STUDENT: {
-          path: "/api/enrollments/me",
-          name: "your enrollments"
-        }
-      };
+const routeByRole = {
+  ADMIN: {
+    path: "/api/students",
+    name: "student list"
+  },
+  INSTRUCTOR: {
+    path: "/api/instructors/me/courses",
+    name: "your assigned courses"
+  },
+  STUDENT: {
+    path: "/api/enrollments/me",
+    name: "your enrollments"
+  }
+};
 
       const role = roles.find(name => routeByRole[name]);
 
