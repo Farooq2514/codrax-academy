@@ -68,6 +68,8 @@
     <button data-page="classroom">Classroom</button>
     <button data-page="curriculum">Courses &amp; curriculum</button>
     <button data-page="assignments">Assignments</button>
+    <button data-page="adminStudents" data-admin-only hidden>Students</button>
+<button data-page="adminInstructors" data-admin-only hidden>Instructors</button>
     <button data-page="progress" data-student-hide-progress>Performance</button>
     <button data-page="support">TA &amp; mentor support</button>
     <button data-page="manage" data-staff hidden>Manage classroom</button>
@@ -126,7 +128,15 @@
         <span data-icon="calendar"></span><span>Monthly mock assessments</span>
       </button>
     </div>
-
+<div class="menu-group" data-admin-only hidden>
+  <h3>ACADEMY DIRECTORY</h3>
+  <button class="menu-link" data-page="adminStudents">
+    <span data-icon="user"></span><span>Students</span>
+  </button>
+  <button class="menu-link" data-page="adminInstructors">
+    <span data-icon="book"></span><span>Instructors</span>
+  </button>
+</div>
     <div class="menu-group">
       <h3>YOUR ACCOUNT</h3>
       <button class="menu-link" data-page="account">

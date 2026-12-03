@@ -498,6 +498,14 @@ let adminPendingSubmissions = [];
 let adminDashboardSummary = null;
 let adminBatches = [];
 let adminInstructors = [];
+let adminStudentsCourseId = "";
+let adminInstructorsCourseId = "";
+let adminInstructorsBatchId = "";
+let adminInstructorCoursesById = {};
+let adminInstructorBatchRows = [];
+let adminInstructorDirectoryLoaded = false;
+let adminInstructorDirectoryLoading = false;
+let adminInstructorDirectoryError = null;
 let adminClassSessionBatchId = "";
 let adminClassSessionInstructors = [];
 let adminStudentProgress = [];
@@ -3111,7 +3119,10 @@ function adminSupportSessionsPage() {
           }
         }));
         adminBatches = batchGroups.flat();
-
+        adminInstructorDirectoryLoaded = false;
+adminInstructorCoursesById = {};
+adminInstructorBatchRows = [];
+adminInstructorDirectoryError = null;
         const moduleGroups = await Promise.all(courses.map(async course => {
           try {
             return await apiJson(`/api/modules/course/${course.id}`);
@@ -3283,7 +3294,252 @@ instructorAssignmentStatuses = Object.fromEntries(statusEntries);
           </option>
         `).join("");
       }
+function adminStudentsPage() {
+  if (!isAdmin) return overview();
 
+  const filtered = adminProgressError || !adminStudentsCourseId
+    ? adminStudents
+    : adminStudents.filter(student => adminStudentProgress.some(row =>
+        String(row.studentId) === String(student.id) &&
+        String(row.courseId) === String(adminStudentsCourseId)
+      ));
+
+  return `
+    <div class="workspace-title">
+      <div>
+        <h1>Students</h1>
+        <p>Enrolled courses and learning progress.</p>
+      </div>
+    </div>
+
+    <div class="admin-filters">
+      <label class="field">Course
+        <select id="admin-students-course"
+                ${adminProgressError ? "disabled" : ""}>
+          <option value="">All courses</option>
+          ${adminOptions(
+            adminCourses,
+            "id",
+            course => course.name,
+            adminStudentsCourseId
+          )}
+        </select>
+      </label>
+      <span class="label">${filtered.length} students</span>
+    </div>
+
+    ${adminProgressError
+      ? `<p class="empty">Progress unavailable: ${esc(adminProgressError)}</p>`
+      : ""}
+
+    <section class="student-performance-grid">
+      ${filtered.map(student => {
+        const progress = adminStudentProgress.filter(row =>
+          String(row.studentId) === String(student.id) &&
+          (!adminStudentsCourseId ||
+            String(row.courseId) === String(adminStudentsCourseId))
+        );
+
+        return `
+          <article class="student-performance-card">
+            <h3>${esc(student.fullName)}</h3>
+            <p class="student-meta">${esc(student.email)}</p>
+
+            ${adminProgressError
+              ? `<p class="muted">Course and progress data unavailable.</p>`
+              : progress.length
+                ? progress.map(row => `
+                    <div class="admin-subsection">
+                      <strong>${esc(row.courseName)}</strong>
+                      <p class="student-meta">
+                        ${esc(row.batchName || "Batch not assigned")}
+                      </p>
+
+                      <div class="student-performance-stats">
+                        <div>
+                          <small>Problem solving</small>
+                          <strong>
+                            ${esc(row.acceptedAssignments ?? 0)}
+                            / ${esc(row.releasedAssignments ?? 0)}
+                          </strong>
+                        </div>
+                        <div>
+                          <small>Completion</small>
+                          <strong>
+                            ${esc(row.assignmentCompletionPercent ?? 0)}%
+                          </strong>
+                        </div>
+                        <div>
+                          <small>Practice streak</small>
+                          <strong>${esc(row.problemStreak ?? 0)} days</strong>
+                        </div>
+                        <div>
+                          <small>Class streak</small>
+                          <strong>
+                            ${esc(row.attendanceStreak ?? 0)} classes
+                          </strong>
+                        </div>
+                      </div>
+
+                      <p class="muted">
+                        Attendance: ${esc(row.attendancePercent ?? 0)}%
+                      </p>
+                    </div>
+                  `).join("")
+                : `<p class="muted">No course enrollment.</p>`}
+          </article>
+        `;
+      }).join("") || `<p class="empty">No students match this course.</p>`}
+    </section>
+  `;
+}
+
+async function loadAdminInstructorDirectory() {
+  adminInstructorDirectoryLoading = true;
+  adminInstructorDirectoryError = null;
+
+  try {
+    const [coursePairs, batchGroups] = await Promise.all([
+      Promise.all(adminInstructors.map(async instructor => {
+        const rows = await apiJson(
+          `/api/instructors/${Number(instructor.id)}/courses`
+        );
+        return [
+          String(instructor.id),
+          Array.isArray(rows) ? rows : []
+        ];
+      })),
+
+      Promise.all(adminBatches.map(async batch => {
+        const rows = await apiJson(
+          `/api/batches/${Number(batch.id)}/instructors`
+        );
+        return (Array.isArray(rows) ? rows : []).map(row => ({
+          ...row,
+          courseId: batch.courseId,
+          courseName: batch.courseName
+        }));
+      }))
+    ]);
+
+    adminInstructorCoursesById = Object.fromEntries(coursePairs);
+    adminInstructorBatchRows = batchGroups.flat();
+  } catch (error) {
+    adminInstructorDirectoryError = error.message;
+  } finally {
+    adminInstructorDirectoryLoading = false;
+    adminInstructorDirectoryLoaded = true;
+    render();
+  }
+}
+
+function adminInstructorsPage() {
+  if (!isAdmin) return overview();
+
+  const batches = adminBatches.filter(batch =>
+    !adminInstructorsCourseId ||
+    String(batch.courseId) === String(adminInstructorsCourseId)
+  );
+
+  const filtered = adminInstructors.filter(instructor => {
+    const courses =
+      adminInstructorCoursesById[String(instructor.id)] || [];
+
+    const assignedBatches = adminInstructorBatchRows.filter(row =>
+      String(row.instructorId) === String(instructor.id)
+    );
+
+    return (
+      (!adminInstructorsCourseId || courses.some(row =>
+        String(row.courseId) === String(adminInstructorsCourseId)
+      )) &&
+      (!adminInstructorsBatchId || assignedBatches.some(row =>
+        String(row.batchId) === String(adminInstructorsBatchId)
+      ))
+    );
+  });
+
+  return `
+    <div class="workspace-title">
+      <div>
+        <h1>Instructors</h1>
+        <p>Course and batch assignments.</p>
+      </div>
+    </div>
+
+    <div class="admin-filters">
+      <label class="field">Course
+        <select id="admin-instructors-course">
+          <option value="">All courses</option>
+          ${adminOptions(
+            adminCourses,
+            "id",
+            course => course.name,
+            adminInstructorsCourseId
+          )}
+        </select>
+      </label>
+
+      <label class="field">Batch
+        <select id="admin-instructors-batch">
+          <option value="">All batches</option>
+          ${adminOptions(
+            batches,
+            "id",
+            batch => batch.name,
+            adminInstructorsBatchId
+          )}
+        </select>
+      </label>
+
+      <span class="label">${filtered.length} instructors</span>
+    </div>
+
+    ${adminInstructorDirectoryLoading
+      ? `<p class="empty">Loading instructor assignments…</p>`
+      : adminInstructorDirectoryError
+        ? `<p class="empty">
+             Could not load instructor assignments:
+             ${esc(adminInstructorDirectoryError)}
+           </p>`
+        : `
+          <section class="student-performance-grid">
+            ${filtered.map(instructor => {
+              const courses =
+                adminInstructorCoursesById[String(instructor.id)] || [];
+
+              const assignedBatches = adminInstructorBatchRows.filter(row =>
+                String(row.instructorId) === String(instructor.id)
+              );
+
+              return `
+                <article class="student-performance-card">
+                  <h3>${esc(
+                    instructor.fullName ||
+                    instructor.name ||
+                    instructor.email
+                  )}</h3>
+                  <p class="student-meta">${esc(instructor.email)}</p>
+                  <p>
+                    <strong>Courses:</strong>
+                    ${courses.map(row =>
+                      esc(row.courseName)
+                    ).join(", ") || "None assigned"}
+                  </p>
+                  <p>
+                    <strong>Batches:</strong>
+                    ${assignedBatches.map(row =>
+                      esc(row.batchName)
+                    ).join(", ") || "None assigned"}
+                  </p>
+                </article>
+              `;
+            }).join("") ||
+              `<p class="empty">No instructors match these filters.</p>`}
+          </section>
+        `}
+  `;
+}
       function manage() {
         if (!staff()) return overview();
         if (isInstructor) {
@@ -3545,6 +3801,11 @@ instructorAssignmentStatuses = Object.fromEntries(statusEntries);
         <button data-page="classroom">${icon("play")} Classroom</button>
         <button data-page="curriculum">${icon("book")} Courses &amp; curriculum</button>
         <button data-page="assignments">${icon("check")} Assignments</button>
+        ${isAdmin ? `
+  <div class="sidebar-caption">ACADEMY DIRECTORY</div>
+  <button data-page="adminStudents">${icon("user")} Students</button>
+  <button data-page="adminInstructors">${icon("book")} Instructors</button>
+` : ""}
         <button data-page="progress" data-student-hide-progress>${icon("chart")} My performance</button>
 
         <div class="sidebar-caption">PERSONAL GUIDANCE</div>
@@ -3566,6 +3827,18 @@ instructorAssignmentStatuses = Object.fromEntries(statusEntries);
       document.body.prepend(desktopSidebar);
 
       function render() {
+        if (
+  isAdmin &&
+  page === "adminInstructors" &&
+  !adminInstructorDirectoryLoaded &&
+  !adminInstructorDirectoryLoading
+) {
+  void loadAdminInstructorDirectory();
+}
+
+document.querySelectorAll("[data-admin-only]").forEach(element => {
+  element.hidden = !isAdmin;
+});
         document.querySelectorAll("[data-staff]").forEach(button => {
           button.hidden = !staff();
         });
@@ -3594,7 +3867,9 @@ instructorAssignmentStatuses = Object.fromEntries(statusEntries);
           support,
           account,
           manage,
-          studentDetail: adminStudentDetail
+          studentDetail: adminStudentDetail,
+          adminStudents: adminStudentsPage,
+          adminInstructors: adminInstructorsPage,
         };
 
         $("#screen").innerHTML = (screens[page] || overview)();
@@ -3666,7 +3941,24 @@ document.addEventListener("change", event => {
     renderBulkAssignmentFields(event.target.value);
     return;
   }
+ if (isAdmin && event.target.id === "admin-students-course") {
+  adminStudentsCourseId = event.target.value;
+  render();
+  return;
+}
 
+if (isAdmin && event.target.id === "admin-instructors-course") {
+  adminInstructorsCourseId = event.target.value;
+  adminInstructorsBatchId = "";
+  render();
+  return;
+}
+
+if (isAdmin && event.target.id === "admin-instructors-batch") {
+  adminInstructorsBatchId = event.target.value;
+  render();
+  return;
+}
   if (event.target.id === "admin-class-session-batch" && isAdmin) {
     adminClassSessionBatchId = event.target.value;
     adminClassSessionInstructors = [];
