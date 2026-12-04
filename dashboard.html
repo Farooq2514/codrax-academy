@@ -3,182 +3,78 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" id="theme-color" content="#08090D">
-  <meta name="description" content="Codrax Academy student learning dashboard.">
+  <meta name="theme-color" content="#08090D">
+  <meta name="description" content="Codrax Academy learning dashboard.">
   <title>Dashboard | Codrax Academy</title>
-
-    <link rel="stylesheet" href="./dashboard.css">
+  <link rel="stylesheet" href="./dashboard.css">
 </head>
-
 <body>
   <a class="skip" href="#main">Skip to dashboard</a>
-
   <header class="topbar">
-    <button class="icon-btn" id="menu-open" type="button"
-            aria-label="Open navigation"
-            aria-expanded="false" aria-controls="drawer">
-      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M4 6h16M4 12h16M4 18h16"/>
-      </svg>
+    <button class="icon-btn" id="menu-open" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="drawer">
+      <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
     </button>
-
-    <div class="brand">
-      <span class="logo">&lt;/&gt;</span>
-      <div><b>CODRAX</b><small>ACADEMY</small></div>
-    </div>
-
-    <div class="course-state">
-      <div class="active-status">Learning space active</div>
-      <small id="header-batch"></small>
-    </div>
-
+    <div class="brand"><span class="logo">&lt;/&gt;</span><div><b>CODRAX</b><small>ACADEMY</small></div></div>
+    <div class="course-state"><div class="active-status">Learning space active</div><small id="header-batch"></small></div>
     <div class="top-spacer"></div>
-
     <div class="header-streaks" aria-label="Your learning streaks">
-      <button class="streak-chip" data-page="progress"
-              title="Consecutive completed classes attended">
-        <span data-icon="flame"></span>
-        <strong id="header-attendance-streak">0</strong>
-        <span>Classes</span>
-      </button>
-      <button class="streak-chip" data-page="progress"
-              title="Consecutive days with accepted problem submissions">
-        <span data-icon="flame"></span>
-        <strong id="header-problem-streak">0</strong>
-        <span>Practice days</span>
-      </button>
+      <button class="streak-chip" type="button" data-page="progress" title="Consecutive completed classes attended"><span data-icon="flame"></span><strong id="header-attendance-streak">0</strong><span>Classes</span></button>
+      <button class="streak-chip" type="button" data-page="progress" title="Consecutive days with accepted problem submissions"><span data-icon="flame"></span><strong id="header-problem-streak">0</strong><span>Practice days</span></button>
     </div>
-
-<button class="top-chip" data-page="progress" data-student-hide-progress>My progress</button>
-<button class="top-chip" data-page="support">Ask support</button>
-<button class="top-chip theme-toggle" id="theme-toggle" type="button"
-        aria-label="Switch to light theme">
-        <a class="top-chip" href="./index.html">Website</a>
-<button class="top-chip" id="logout-button" type="button">Log out</button>
-  <span id="theme-icon" aria-hidden="true">☀</span>
-  <span id="theme-label">Light mode</span>
-</button>
-
+    <button class="top-chip" type="button" data-page="progress" data-student-hide-progress>My progress</button>
+    <button class="top-chip" type="button" data-page="support">Ask support</button>
+    <button class="top-chip" id="logout-button" type="button">Log out</button>
+    <button class="top-chip theme-toggle" id="theme-toggle" type="button" aria-label="Switch to light theme" aria-pressed="false">
+      <span id="theme-icon" aria-hidden="true">☀</span><span id="theme-label">Light mode</span>
+    </button>
   </header>
 
-  <div class="demo-note">
-    Signed-in account access · Features are determined by your assigned role.
-  </div>
-
+  <div class="demo-note">Signed-in account access · Features are determined by your assigned role.</div>
   <nav class="subnav" aria-label="Workspace navigation">
-    <button data-page="home" class="active">Home</button>
-    <button data-page="classroom">Classroom</button>
-    <button data-page="curriculum">Courses &amp; curriculum</button>
-    <button data-page="assignments">Assignments</button>
-    <button data-page="adminStudents" data-admin-only hidden>Students</button>
-<button data-page="adminInstructors" data-admin-only hidden>Instructors</button>
-    <button data-page="progress" data-student-hide-progress>Performance</button>
-    <button data-page="support">TA &amp; mentor support</button>
+    <button data-page="home" class="active">Home</button><button data-page="classroom">Classroom</button>
+    <button data-page="curriculum">Courses &amp; curriculum</button><button data-page="assignments">Assignments</button>
+    <button data-page="adminStudents" data-admin-only hidden>Students</button><button data-page="adminInstructors" data-admin-only hidden>Instructors</button>
+    <button data-page="progress" data-student-hide-progress>Performance</button><button data-page="support">TA &amp; mentor support</button>
     <button data-page="manage" data-staff hidden>Manage classroom</button>
   </nav>
-
-  <main id="main" tabindex="-1">
-    <div id="screen"></div>
-    <noscript>Enable JavaScript to view this dashboard.</noscript>
-  </main>
-
+  <main id="main" tabindex="-1"><div id="screen"></div><noscript>Enable JavaScript to view this dashboard.</noscript></main>
   <div class="drawer-overlay" id="overlay" hidden></div>
-
-  <aside class="drawer" id="drawer" role="dialog"
-         aria-modal="true" aria-label="Dashboard navigation" hidden>
-    <div class="drawer-top">
-      <div class="brand">
-        <span class="logo">&lt;/&gt;</span>
-        <b>CODRAX</b>
-      </div>
-      <button class="icon-btn" id="menu-close"
-              aria-label="Close navigation" data-icon="close"></button>
+  <aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-label="Dashboard navigation" hidden>
+    <div class="drawer-top"><div class="brand"><span class="logo">&lt;/&gt;</span><b>CODRAX</b></div>
+      <button class="icon-btn" id="menu-close" aria-label="Close navigation" data-icon="close"></button></div>
+    <button class="menu-link" data-page="home"><span data-icon="home"></span><span>Home</span></button>
+    <div class="menu-group"><h3>LEARN AND PRACTISE</h3>
+      <button class="menu-link" data-page="curriculum"><span data-icon="book"></span><span>Curriculum and classes<small>Your modules, lessons and recordings</small></span></button>
+      <button class="menu-link" data-page="classroom"><span data-icon="play"></span><span>Classroom<small>Your next class and current assignment</small></span></button>
+      <button class="menu-link" data-page="assignments"><span data-icon="check"></span><span>Problems and assignments</span></button>
+      <button class="menu-link" data-page="progress" data-student-hide-progress><span data-icon="chart"></span><span>Learning performance<small>Attendance, completion and streaks</small></span></button>
     </div>
-
-    <button class="menu-link" data-page="home">
-      <span data-icon="home"></span><span>Home</span>
-    </button>
-
-    <div class="menu-group">
-      <h3>LEARN AND PRACTISE</h3>
-      <button class="menu-link" data-page="curriculum">
-        <span data-icon="book"></span>
-        <span>Curriculum and classes<small>Your modules, lessons and recordings</small></span>
-      </button>
-      <button class="menu-link" data-page="classroom">
-        <span data-icon="play"></span>
-        <span>Classroom<small>Your next class and current assignment</small></span>
-      </button>
-      <button class="menu-link" data-page="assignments">
-        <span data-icon="check"></span><span>Problems and assignments</span>
-      </button>
-      <button class="menu-link" data-page="progress" data-student-hide-progress>
-        <span data-icon="chart"></span>
-        <span>Learning performance<small>Attendance, completion and streaks</small></span>
-      </button>
+    <div class="menu-group"><h3>GUIDANCE AND SUPPORT</h3>
+      <button class="menu-link" data-page="support"><span data-icon="help"></span><span>Teaching assistant help</span></button>
+      <button class="menu-link" data-page="support"><span data-icon="user"></span><span>Mentor sessions</span></button>
+      <button class="menu-link" data-page="support"><span data-icon="calendar"></span><span>Monthly mock assessments</span></button>
     </div>
-
-    <div class="menu-group">
-      <h3>GUIDANCE AND SUPPORT</h3>
-      <button class="menu-link" data-page="support">
-        <span data-icon="help"></span><span>Teaching assistant help</span>
-      </button>
-      <button class="menu-link" data-page="support">
-        <span data-icon="user"></span><span>Mentor sessions</span>
-      </button>
-      <button class="menu-link" data-page="support">
-        <span data-icon="calendar"></span><span>Monthly mock assessments</span>
-      </button>
+    <div class="menu-group" data-admin-only hidden><h3>ACADEMY DIRECTORY</h3>
+      <button class="menu-link" data-page="adminStudents"><span data-icon="user"></span><span>Students</span></button>
+      <button class="menu-link" data-page="adminInstructors"><span data-icon="book"></span><span>Instructors</span></button>
     </div>
-<div class="menu-group" data-admin-only hidden>
-  <h3>ACADEMY DIRECTORY</h3>
-  <button class="menu-link" data-page="adminStudents">
-    <span data-icon="user"></span><span>Students</span>
-  </button>
-  <button class="menu-link" data-page="adminInstructors">
-    <span data-icon="book"></span><span>Instructors</span>
-  </button>
-</div>
-    <div class="menu-group">
-      <h3>YOUR ACCOUNT</h3>
-      <button class="menu-link" data-page="account">
-        <span data-icon="user"></span><span>Personal details</span>
-      </button>
-      <button class="menu-link" data-page="support">
-        <span data-icon="help"></span><span>Contact the academy</span>
-      </button>
-      <button class="menu-link" data-page="manage" data-staff hidden>
-        <span data-icon="book"></span><span>Manage classroom</span>
-      </button>
+    <div class="menu-group"><h3>YOUR ACCOUNT</h3>
+      <button class="menu-link" data-page="account"><span data-icon="user"></span><span>Personal details</span></button>
+      <button class="menu-link" data-page="support"><span data-icon="help"></span><span>Contact the academy</span></button>
+      <button class="menu-link" data-page="manage" data-staff hidden><span data-icon="book"></span><span>Manage classroom</span></button>
     </div>
   </aside>
-
   <div class="toast" id="toast" role="status" hidden></div>
-
-  <button class="chat-toggle" id="chat-toggle"
-          aria-expanded="false" aria-controls="chat">
-    <span data-icon="chat"></span>
-    Ask Codrax
-  </button>
-
-  <section class="chat" id="chat" role="dialog"
-           aria-labelledby="chat-title" hidden>
-    <div class="chat-header row">
-      <strong id="chat-title">Codrax support assistant</strong>
-      <button class="icon-btn" id="chat-close"
-              aria-label="Close assistant" data-icon="close"></button>
-    </div>
+  <button class="chat-toggle" id="chat-toggle" aria-expanded="false" aria-controls="chat"><span data-icon="chat"></span>Ask Codrax</button>
+  <section class="chat" id="chat" role="dialog" aria-labelledby="chat-title" hidden>
+    <div class="chat-header row"><strong id="chat-title">Codrax support assistant</strong>
+      <button class="icon-btn" id="chat-close" aria-label="Close assistant" data-icon="close"></button></div>
     <div class="chat-log" id="chat-log" role="log" aria-live="polite"></div>
-    <form id="chat-form">
-      <input id="chat-input" aria-label="Your question"
-             placeholder="How can I find my recording?"
-             maxlength="300" required autocomplete="off">
-      <button class="btn" type="submit">Send</button>
-    </form>
+    <form id="chat-form"><input id="chat-input" aria-label="Your question" placeholder="How can I find my recording?" maxlength="300" required autocomplete="off">
+      <button class="btn" type="submit">Send</button></form>
     <small>Prepared FAQ answers · Chat is not saved</small>
   </section>
-
-    <script src="./dashboard.config.js" defer></script>
+  <script src="./dashboard.config.js" defer></script>
   <script src="./dashboard.js" defer></script>
 </body>
 </html>

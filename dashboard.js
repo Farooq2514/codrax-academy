@@ -63,6 +63,9 @@ let tokenClaims;
   async function codraxApiRequest(path, options = {}) {
     const headers = new Headers(options.headers || {});
     headers.set("Authorization", `${tokenType} ${token}`);
+    if (typeof options.body === "string" && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
 
     const response = await fetch(`${API_BASE_URL}${path}`, {
       ...options,
@@ -95,6 +98,21 @@ async function apiJson(path, options = {}) {
   }
 
   return data;
+}
+
+async function deleteWithAdminConfirmation(path, message) {
+  if (!window.confirm(message)) return false;
+  const password = window.prompt("Confirm with your admin password to delete:");
+  if (password === null || password === "") return false;
+  const proof = await apiJson("/api/admin/confirm-deletion", {
+    method: "POST",
+    body: JSON.stringify({ password })
+  });
+  await apiJson(path, {
+    method: "DELETE",
+    headers: { "X-Delete-Proof": proof.token }
+  });
+  return true;
 }
   const $ = selector => document.querySelector(selector);
 
@@ -139,6 +157,7 @@ function applyTheme(theme) {
   if (themeColor) themeColor.content = isDark ? "#08090D" : "#F6F8FC";
   themeIcon.textContent = isDark ? "☀" : "☾";
   themeLabel.textContent = isDark ? "Light mode" : "Dark mode";
+  themeToggle.setAttribute("aria-pressed", String(isDark));
   themeToggle.setAttribute(
     "aria-label",
     isDark ? "Switch to light theme" : "Switch to dark theme"
@@ -481,6 +500,54 @@ function lessonScheduleText(lesson) {
       let profile = isAdmin ? "admin" : isInstructor ? "instructor" : "umar";
 
 let backendProgress = null;
+let signedInAccount = null;
+const photoCache = new Map();
+const photoLoading = new Set();
+
+function accountAvatar(email, label, large = false) {
+  const safeEmail = esc(email || "");
+  const initials = String(label || email || "?").trim().split(/\s+/).slice(0, 2)
+    .map(word => word[0] || "").join("").toUpperCase();
+  return `<span class="account-avatar ${large ? "account-avatar-large" : ""}" data-photo-email="${safeEmail}">${esc(initials)}</span>`;
+}
+
+async function hydratePhotos() {
+  const avatars = [...document.querySelectorAll("[data-photo-email]")];
+  for (const avatar of avatars) {
+    const email = avatar.dataset.photoEmail.toLowerCase();
+    if (!email) continue;
+    if (photoCache.has(email)) {
+      const url = photoCache.get(email);
+      if (url) avatar.style.backgroundImage = `url("${url}")`;
+      continue;
+    }
+    if (photoLoading.has(email)) continue;
+    photoLoading.add(email);
+    try {
+      const response = await codraxApiRequest(`/api/account/photos/${encodeURIComponent(email)}`);
+      const url = response.ok && response.headers.get("Content-Type")?.startsWith("image/")
+        ? URL.createObjectURL(await response.blob()) : "";
+      photoCache.set(email, url);
+      document.querySelectorAll("[data-photo-email]").forEach(element => {
+        if (element.dataset.photoEmail.toLowerCase() === email && url) {
+          element.style.backgroundImage = `url("${url}")`;
+        }
+      });
+    } catch {
+      photoCache.set(email, "");
+    } finally {
+      photoLoading.delete(email);
+    }
+  }
+}
+
+function photoUploadForm() {
+  return `<form data-account-photo class="account-photo-form">
+    <label class="field">Profile photo (JPEG, PNG or WebP, up to 1 MB)
+      <input name="photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+    </label><button class="btn light" type="submit">Upload photo</button>
+  </form>`;
+}
 let backendAssignments = [];
 let backendSubmissions = [];
 let backendLessonAccess = [];
@@ -524,6 +591,9 @@ let adminDashboardSummary = null;
 let adminBatches = [];
 let adminInstructors = [];
 let adminStudentsCourseId = "";
+let adminCurriculumCourseId = "";
+let adminInstructorPreviewId = "";
+let adminInstructorProfile = null;
 let adminInstructorsCourseId = "";
 let adminInstructorsBatchId = "";
 let adminInstructorCoursesById = {};
@@ -552,6 +622,7 @@ let adminLearnerDashboard = null;
 let adminLearnerDashboardError = null;
 
       let page = "home";
+      const pageHistory = [];
       let selected = "j3";
       let tab = "notes";
       let timer;
@@ -822,7 +893,7 @@ function canAccessResource(studentId, lessonId, resource) {
               <summary>
                 <span>
                   <strong>${esc(assignment.title)}</strong>
-                  <small>${esc(assignment.lessonTitle)}</small>
+                  <small>${esc(assignment.lessonTitle)} · ${esc(assignment.points ?? 10)} points on acceptance</small>
                 </span>
                 <span class="schedule-status ${statusClass}">${esc(statusLabel)}</span>
                 <span class="chevron">${icon("down")}</span>
@@ -835,9 +906,10 @@ function canAccessResource(studentId, lessonId, resource) {
                     <form data-backend-assignment="${esc(assignment.id)}">
                       <label class="field">
                         Your answer
-                        <textarea name="answer" maxlength="12000" required
+                        <textarea class="code-editor" name="answer" maxlength="12000" required
                           ${accepted ? "disabled" : ""}>${esc(submission?.answer || "")}</textarea>
                       </label>
+                      <small class="muted">Write your solution here and submit it for review. Code execution is not available yet.</small>
                       <button class="btn" ${accepted ? "disabled" : ""}>
                         ${accepted ? "Accepted" : submission ? "Update submission" : "Submit for review"}
                       </button>
@@ -1030,7 +1102,7 @@ function canAccessResource(studentId, lessonId, resource) {
             <article class="student-performance-detail accent-blue"><span>Class attendance</span><strong>${present} <small>/ ${lessonsTotal}</small></strong><p>${attendance}% of recorded class attendance</p><progress max="100" value="${attendance}"></progress></article>
             <article class="student-performance-detail accent-pink"><span>Accepted assignments</span><strong>${accepted} <small>/ ${released}</small></strong><p>${pending} released assignment${pending === 1 ? "" : "s"} still need attention</p><progress max="100" value="${solving}"></progress></article>
             <article class="student-performance-detail accent-orange"><span>Attendance streak</span><strong>${attendanceStreak} <small>classes</small></strong><p>Consecutive completed classes attended</p></article>
-            <article class="student-performance-detail accent-violet"><span>Problem-solving streak</span><strong>${problemStreak} <small>days</small></strong><p>Consecutive days with an accepted submission</p></article>
+            <article class="student-performance-detail accent-violet"><span>Practice goal</span><strong>${esc(backendProgress?.pointsToday ?? 0)} / ${esc(backendProgress?.dailyPointsGoal ?? 50)} <small>points today</small></strong><p>${problemStreak} goal days earned; missed days halve the streak after midnight (India time).</p></article>
           </div>
           <section class="student-performance-note panel"><h2>How these numbers work</h2><p>Attendance is based on completed classes marked by your instructor. Assignment completion counts accepted work among assignments released to you. Streaks depend on the attendance and review records stored by the academy.</p></section>`;
       }
@@ -1064,6 +1136,7 @@ function canAccessResource(studentId, lessonId, resource) {
               return `<article class="student-module-card ${active ? "active" : ""}"><small>MODULE ${String(item.module.moduleOrder || item.moduleIndex + 1).padStart(2, "0")}</small><h2>${esc(item.module.moduleName || item.module.name || "Learning module")}</h2><p>${esc(item.course.courseName || item.course.name || "Course")}</p><button class="student-module-open" type="button" data-student-module="${esc(item.key)}">${icon("play")} <span>Classes</span><span>${active ? "In progress" : "Open"}</span></button><div class="student-module-status ${released ? "available" : "locked"}">${released ? icon("check") : icon("lock")} ${released ? "Assignments released" : "Assignments appear after release"}</div></article>`;
             }).join("") || '<div class="student-module-card"><p class="empty">Your modules will appear after you are enrolled and the curriculum is published.</p></div>'}
           </aside><section class="student-curriculum-lessons"><div class="student-curriculum-list-head"><div><span class="kicker">${esc(activeModule?.course.courseName || "YOUR COURSE")}</span><h2>${esc(activeModule?.module.moduleName || "Select a module")}</h2></div><span>${activeLessons.length} classes · ${lessonCount} total lessons</span></div>
+            ${activeModule ? `<details class="course-syllabus"><summary>View course syllabus</summary>${(activeModule.course.modules || []).map(module => `<div><strong>${esc(module.moduleName)}</strong><ol>${(module.lessons || []).map(lesson => `<li>${esc(lesson.title)}</li>`).join("") || '<li>Lessons to be published</li>'}</ol></div>`).join("")}</details>` : ""}
             ${activeLessons.map((lesson, index) => {
               const lessonId = lesson.lessonId ?? lesson.id;
               const access = accessById.get(String(lessonId)) || {};
@@ -1113,7 +1186,7 @@ function canAccessResource(studentId, lessonId, resource) {
           Number(item.lessonId) === Number(lesson?.lessonId) ||
           (item.lessonTitle && item.lessonTitle === (lesson?.title || lesson?.lessonTitle))
         );
-        const sessionContent = `<div class="student-recording-stage"><div class="student-recording-art"><span class="student-video-icon">${icon("play")}</span><span class="student-recording-art-title">${esc(lesson?.courseName || "CODRAX ACADEMY")}<strong>${esc(lesson?.title || lesson?.lessonTitle || "Session recording")}</strong></span><span class="student-recording-progress"></span></div><div class="student-recording-info"><span class="label ${session?.status === "COMPLETED" ? "green" : "orange"}">${session?.status === "COMPLETED" ? "SESSION RECORDING" : "UPCOMING SESSION"}</span><h2>${esc(lesson?.title || lesson?.lessonTitle || "Class session")}</h2><p>${esc(session ? sessionDateTime(session) : lessonScheduleText(lesson || {}))}</p><div class="actions">${recordingUrl ? `<a class="btn" href="${esc(recordingUrl)}" target="_blank" rel="noopener noreferrer">Watch recording ${icon("play")}</a>` : ""}${liveUrl ? `<a class="btn light" href="${esc(liveUrl)}" target="_blank" rel="noopener noreferrer">Join live class ${icon("arrow")}</a>` : ""}${!recordingUrl && !liveUrl ? '<span class="label locked">Recording or meeting link is not available yet</span>' : ""}</div></div></div>`;
+        const sessionContent = `<div class="student-recording-stage"><div class="student-recording-art"><span class="student-video-icon">${icon("play")}</span><span class="student-recording-art-title">${esc(lesson?.courseName || "CODRAX ACADEMY")}<strong>${esc(lesson?.title || lesson?.lessonTitle || "Session recording")}</strong></span><span class="student-recording-progress"></span></div><div class="student-recording-info"><span class="label ${session?.status === "COMPLETED" ? "green" : "orange"}">${session?.status === "COMPLETED" ? "SESSION RECORDING" : "UPCOMING SESSION"}</span><h2>${esc(lesson?.title || lesson?.lessonTitle || "Class session")}</h2><p>${esc(session ? sessionDateTime(session) : lessonScheduleText(lesson || {}))}</p><div class="actions">${recordingUrl ? `<a class="btn" href="${esc(recordingUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Watch recording" title="Watch recording">${icon("play")}</a>` : ""}${liveUrl ? `<a class="btn light" href="${esc(liveUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Join live class" title="Join live class">${icon("play")}</a>` : ""}${!recordingUrl && !liveUrl ? '<span class="label locked">Recording or meeting link is not available yet</span>' : ""}</div></div></div>`;
         let tabContent = sessionContent;
         if (studentLessonTab === "assignment") tabContent = `<div class="student-class-tab-body">${backendAssignmentRows(lessonAssignments)}</div>`;
         if (studentLessonTab === "practice") tabContent = `<div class="student-class-tab-body"><h2>Additional problems</h2><p class="muted">Optional practice will appear here when published for this lesson.</p></div>`;
@@ -1540,12 +1613,17 @@ function instructorClassroom() {
 
     const liveUrl = safeURL(lesson?.liveLink);
 
-    const meetingControl = liveUrl
-      ? `<a class="btn light" href="${esc(liveUrl)}"
-            target="_blank" rel="noopener noreferrer">
-           Open meeting link
-         </a>`
-      : `<span class="label locked">Meeting link not published</span>`;
+    const recordingUrl = safeURL(lesson?.recordingLink);
+    const meetingControl = `<div class="actions">
+      ${liveUrl
+        ? `<a class="btn video-action" href="${esc(liveUrl)}" target="_blank" rel="noopener noreferrer"
+             aria-label="Join live class for ${esc(session.lessonTitle || "lesson")}" title="Join live class">${icon("play")}</a>`
+        : '<span class="label locked">Live class unavailable</span>'}
+      ${recordingUrl
+        ? `<a class="btn light video-action" href="${esc(recordingUrl)}" target="_blank" rel="noopener noreferrer"
+             aria-label="Watch recording for ${esc(session.lessonTitle || "lesson")}" title="Watch recording">${icon("play")}</a>`
+        : ""}
+    </div>`;
 
     const rescheduleControl =
       status === "UPCOMING" || status === "LIVE"
@@ -1720,6 +1798,7 @@ function instructorClassroom() {
 function instructorAssignments() {
   const reviews = instructorPendingSubmissions.map(submission => `
     <article class="problem">
+      ${accountAvatar(submission.studentEmail, submission.studentName)}
       <h3>${esc(submission.studentName)} · ${esc(submission.assignmentTitle)}</h3>
       <pre>${esc(submission.answer)}</pre>
       <form data-admin-review="${esc(submission.id)}">
@@ -1774,6 +1853,7 @@ function instructorAssignments() {
           return `
             <div class="access-row">
               <div>
+                ${accountAvatar(student.studentEmail, student.studentName)}
                 <strong>${esc(student.studentName)}</strong>
                 <small>${esc(student.studentEmail)}</small>
               </div>
@@ -1854,7 +1934,7 @@ function instructorAssignments() {
                   </div>
                   <div class="actions">
                     ${liveUrl
-                      ? `<a class="btn" href="${esc(liveUrl)}" target="_blank" rel="noopener noreferrer">Join class ${icon("arrow")}</a>`
+                      ? `<a class="btn video-action" href="${esc(liveUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Join live class" title="Join live class">${icon("play")}</a>`
                       : '<span class="label locked">Meeting link not published</span>'}
                     <button class="btn light" data-page="classroom">Classroom</button>
                   </div>
@@ -1877,7 +1957,7 @@ function instructorAssignments() {
                   </div>
                   <div class="actions">
                     ${liveUrl
-                      ? `<a class="btn" href="${esc(liveUrl)}" target="_blank" rel="noopener noreferrer">Join class ${icon("arrow")}</a>`
+                      ? `<a class="btn video-action" href="${esc(liveUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Join live class" title="Join live class">${icon("play")}</a>`
                       : '<span class="label locked">Meeting link not published</span>'}
                     <button class="btn light" data-page="classroom">Classroom</button>
                   </div>
@@ -2244,6 +2324,7 @@ function classroomPage() {
         if (!staff()) return studentCurriculumPage();
         const courses = isAdmin
           ? (adminCourses || []).map(course => ({
+              id: course.id,
               courseName: course.name,
               courseCode: course.code,
               modules: (adminModules || [])
@@ -2274,7 +2355,10 @@ function classroomPage() {
               }))
           : (Array.isArray(backendCurriculum) ? backendCurriculum : []);
 
-        const modules = courses.flatMap(course => course.modules || []);
+        const visibleCourses = isAdmin && adminCurriculumCourseId
+          ? courses.filter(course => String(course.id) === String(adminCurriculumCourseId))
+          : courses;
+        const modules = visibleCourses.flatMap(course => course.modules || []);
         const lessonCount = modules.reduce((total, module) =>
           total + (module.lessons || []).length, 0);
         const permittedResources = modules.flatMap(module => module.lessons || [])
@@ -2301,8 +2385,12 @@ function classroomPage() {
             <section class="panel pad"><p class="empty">Could not load your curriculum: ${esc(backendCurriculumError)}</p></section>
           ` : ""}
 
+          ${isAdmin ? `<label class="field admin-course-filter">Show course
+            <select id="admin-curriculum-course"><option value="">All courses</option>
+              ${adminOptions(adminCourses, "id", course => course.name, adminCurriculumCourseId)}
+            </select></label>` : ""}
           <section class="curriculum-summary" aria-label="Curriculum summary">
-            <div><strong>${courses.length}</strong><span>Courses</span></div>
+            <div><strong>${visibleCourses.length}</strong><span>Courses</span></div>
             <div><strong>${modules.length}</strong><span>Learning modules</span></div>
             <div><strong>${lessonCount}</strong><span>Lessons</span></div>
               <div><strong>${isAdmin || isInstructor ? "—" : permittedResources}</strong><span>${isAdmin ? "Managed by academy" : isInstructor ? "Assigned by academy" : "Permitted resources"}</span></div>
@@ -2314,7 +2402,7 @@ function classroomPage() {
               <span>${isAdmin ? "Current academy structure" : isInstructor ? "Your assigned courses" : "Your enrolled courses"}</span>
             </div>
 
-            ${courses.map((course, courseIndex) => {
+            ${visibleCourses.map((course, courseIndex) => {
               const courseModules = course.modules || [];
               const courseLessons = courseModules.reduce((total, module) => total + (module.lessons || []).length, 0);
               return `
@@ -2355,8 +2443,8 @@ function classroomPage() {
                                 </div>
                               </div>
                               <div class="curriculum-lesson-actions">
-                                ${liveLink ? `<a class="btn light" href="${esc(liveLink)}" target="_blank" rel="noopener noreferrer">Join live ${icon("arrow")}</a>` : ""}
-                                ${recordingLink ? `<a class="btn light" href="${esc(recordingLink)}" target="_blank" rel="noopener noreferrer">Watch recording ${icon("play")}</a>` : ""}
+                                ${liveLink ? `<a class="btn light video-action" href="${esc(liveLink)}" target="_blank" rel="noopener noreferrer" aria-label="Join live class for ${esc(lesson.title || 'lesson')}" title="Join live class">${icon("play")}</a>` : ""}
+                                ${recordingLink ? `<a class="btn light video-action" href="${esc(recordingLink)}" target="_blank" rel="noopener noreferrer" aria-label="Watch recording for ${esc(lesson.title || 'lesson')}" title="Watch recording">${icon("play")}</a>` : ""}
                               </div>
                             </article>
                           `;
@@ -2600,7 +2688,8 @@ function studentAddressCard() {
 function studentProfilePage() {
   const fullName = studentProfile?.fullName || tokenClaims.name || "Student";
   const initials = fullName.split(/\s+/).filter(Boolean).slice(0, 2).map(part => part[0]).join("").toUpperCase();
-  return `<div class="student-profile-heading"><div><span class="curriculum-kicker">YOUR ACCOUNT</span><h1>Personal details</h1><p>Keep your learner profile current. Select Edit on a card to update that detail.</p></div><span class="student-profile-avatar">${esc(initials || "ST")}</span></div>
+  return `<div class="student-profile-heading"><div><span class="curriculum-kicker">YOUR ACCOUNT</span><h1>Personal details</h1><p>Keep your learner profile current. Select Edit on a card to update that detail.</p></div>${accountAvatar(studentProfile?.email || tokenClaims.sub, fullName, true)}</div>
+    ${photoUploadForm()}
     ${studentProfileError ? `<p class="empty">Could not load your saved profile: ${esc(studentProfileError)}</p>` : ""}
     <section class="student-profile-section"><div class="student-profile-section-heading"><h2>Personal and education</h2><p>Identity and academic background</p></div><div class="student-profile-grid">
       ${studentProfileField("fullName", "Name", "text")}
@@ -2631,6 +2720,8 @@ if (isInstructor) {
 
   return title("My profile", "Your instructor details and assigned courses.") + `
     <section class="panel pad">
+      ${accountAvatar(profile.email || tokenClaims.sub, profile.fullName || "Instructor", true)}
+      ${photoUploadForm()}
       <h2>Instructor details</h2>
 
       <form data-instructor-profile>
@@ -2689,20 +2780,45 @@ if (isInstructor) {
   `;
 }
   if (!staff()) return studentProfilePage();
-  const studentName = backendEnrollments[0]?.studentName || tokenClaims.sub;
-  const courseNames = [
-    ...new Set(backendEnrollments.map(enrollment => enrollment.courseName))
-  ];
-
-  return title("Personal details", "Details from your signed-in account.") + `
-    <section class="panel pad">
-      <h2>${esc(staff() ? "Administrator" : studentName)}</h2>
-      <p>Email: ${esc(tokenClaims.sub)}</p>
-      <p>Role: ${isAdmin ? "Admin" : isInstructor ? "Instructor" : "Student"}</p>
-      ${staff()
-        ? ""
-        : `<h3>Enrolled courses</h3>
-           <p>${esc(courseNames.join(", ") || "No courses enrolled yet.")}</p>`}
+  const summary = adminDashboardSummary || {};
+  return title("Administrator profile", "Your account and academy operations.") + `
+    <section class="panel pad admin-profile-card">
+      ${accountAvatar(tokenClaims.sub, signedInAccount?.fullName || "Administrator", true)}
+      <div><span class="label green">Administrator</span>
+        <h2>${esc(signedInAccount?.fullName || "Codrax Academy administrator")}</h2>
+        <p><strong>Sign-in email:</strong> ${esc(tokenClaims.sub)}</p>
+        <p><strong>Phone:</strong> ${esc(signedInAccount?.phoneNumber || "Not set")}</p>
+        <p><strong>Qualification:</strong> ${esc(signedInAccount?.qualification || "Not set")}</p>
+        <p><strong>Specialization:</strong> ${esc(signedInAccount?.specialization || "Not set")}</p>
+        <p><strong>Experience:</strong> ${esc(signedInAccount?.experienceYears ?? "Not set")}</p>
+        <p>${esc(signedInAccount?.bio || "")}</p>
+      </div>
+    </section>
+    <section class="panel pad">${photoUploadForm()}
+      <h2>Edit administrator details</h2>
+      <form data-admin-profile>
+        <label class="field">Full name<input name="fullName" maxlength="120" value="${esc(signedInAccount?.fullName || "")}"></label>
+        <label class="field">Phone<input name="phoneNumber" type="tel" maxlength="30" value="${esc(signedInAccount?.phoneNumber || "")}"></label>
+        <label class="field">Qualification<input name="qualification" maxlength="160" value="${esc(signedInAccount?.qualification || "")}"></label>
+        <label class="field">Specialization<input name="specialization" maxlength="160" value="${esc(signedInAccount?.specialization || "")}"></label>
+        <label class="field">Years of experience<input name="experienceYears" type="number" min="0" max="80" value="${esc(signedInAccount?.experienceYears ?? "")}"></label>
+        <label class="field">About<textarea name="bio" maxlength="1000">${esc(signedInAccount?.bio || "")}</textarea></label>
+        <button class="btn" type="submit">Save details</button>
+      </form>
+    </section>
+    <section class="admin-metric-grid">
+      <article class="admin-metric"><span>Students</span><strong>${adminMetric(summary.totalStudents)}</strong></article>
+      <article class="admin-metric"><span>Courses</span><strong>${adminMetric(summary.totalCourses)}</strong></article>
+      <article class="admin-metric"><span>Enrollments</span><strong>${adminMetric(summary.totalEnrollments)}</strong></article>
+      <article class="admin-metric"><span>Modules</span><strong>${adminModules.length}</strong></article>
+    </section>
+    <section class="panel pad"><h2>Manage the academy</h2>
+      <div class="actions">
+        <button class="btn" data-page="adminStudents">Students</button>
+        <button class="btn light" data-page="adminInstructors">Instructors</button>
+        <button class="btn light" data-manage-section="admin-batches">Batches</button>
+        <button class="btn light" data-manage-section="admin-curriculum">Curriculum</button>
+      </div>
     </section>
   `;
 
@@ -2856,12 +2972,31 @@ function adminStudentDetail() {
   return `
     <div class="workspace-title">
       <div>
-        <span class="curriculum-kicker">READ-ONLY LEARNER VIEW</span>
+        <span class="curriculum-kicker">ADMIN LEARNER VIEW</span>
+        ${accountAvatar(learner.studentEmail, learner.studentName, true)}
         <h1>${esc(learner.studentName)}</h1>
         <p>${esc(learner.studentEmail)} · Student ID ${esc(learner.studentId)}</p>
       </div>
       <button class="btn light" data-page="progress">Back to performance</button>
     </div>
+
+    <section class="panel pad">
+      <h2>Edit learner profile</h2>
+      <form data-admin-student-profile="${esc(learner.studentId)}" class="form-grid">
+        <label class="field">Name<input name="name" required maxlength="100" value="${esc(learner.profile?.name || learner.studentName)}"></label>
+        <label class="field">Email<input name="email" type="email" required maxlength="150" value="${esc(learner.profile?.email || learner.studentEmail)}"></label>
+        <label class="field">Phone<input name="phoneNumber" maxlength="30" value="${esc(learner.profile?.phoneNumber || "")}"></label>
+        <label class="field">Education<input name="education" maxlength="160" value="${esc(learner.profile?.education || "")}"></label>
+        <button class="btn" type="submit">Save learner details</button>
+      </form>
+    </section>
+    <section class="panel pad admin-subsection">
+      <h2>Give access to another course</h2>
+      <form data-admin-student-enroll="${esc(learner.studentId)}" class="form-grid">
+        <label class="field">Course<select name="courseId" required>${adminOptions(adminCourses.filter(item => !courses.some(row => String(row.courseId) === String(item.id))), "id", item => item.name)}</select></label>
+        <button class="btn" type="submit">Enroll learner</button>
+      </form>
+    </section>
 
     <section class="panel pad">
       <h2>Enrolled courses</h2>
@@ -2872,8 +3007,14 @@ function adminStudentDetail() {
             <span class="label">${esc(course.batchName || "Batch not assigned")}</span>
           </div>
           <small>${esc(course.courseCode || "")}</small>
+          <button class="btn gray" type="button" data-remove-enrollment="${esc(learner.studentId)}" data-course-id="${esc(course.courseId)}">Remove enrollment</button>
         </div>
       `).join("") || '<p class="empty">No course enrollments found.</p>'}
+    </section>
+    <section class="panel pad admin-subsection">
+      <h2>Remove this learner</h2>
+      <p class="muted">Review courses, submissions, and support history above and below before deleting this account and its records.</p>
+      <button class="btn gray" type="button" data-delete-student="${esc(learner.studentId)}">Delete student and history</button>
     </section>
 
     <h2 class="section-heading">Course performance</h2>
@@ -2947,6 +3088,7 @@ function renderBulkAssignmentFields(count) {
       <legend>Assignment ${index + 1}</legend>
       <label class="field">Title<input name="assignmentTitle${index}" required maxlength="150"></label>
       <label class="field">Instructions<textarea name="assignmentInstructions${index}" required maxlength="10000"></textarea></label>
+      <label class="field">Points (difficulty)<input name="assignmentPoints${index}" type="number" min="1" max="100" value="10" required></label>
     </fieldset>
   `).join("");
 }
@@ -2984,6 +3126,7 @@ function adminClassroom() {
           <p><strong>Batch:</strong> ${esc(item.batchName)}</p>
           <p><strong>Instructor:</strong> ${esc(item.instructorEmail)}</p>
           <p><strong>Time:</strong> ${esc(item.startsAt)} · ${esc(item.timeZone)}</p>
+          ${item.status === "UPCOMING" ? `<button class="btn gray" type="button" data-delete-class-session="${esc(item.id)}">Delete upcoming class</button>` : ""}
         </article>
       `).join("") || '<p class="empty">No classes match this status and filter.</p>'}
     </section>
@@ -3030,7 +3173,7 @@ function adminAssignmentsPage() {
     <h2 class="section-heading">Assignments by lesson</h2>
     ${adminLessons.map(lesson => {
       const list = adminAssignments.filter(item => Number(item.lessonId) === Number(lesson.id));
-      return `<section class="panel pad admin-subsection"><div class="row"><h3>${esc(lesson.title)}</h3><span class="label">${list.length} assignments</span></div>${list.map(item => `<p class="row"><span><strong>${esc(item.title)}</strong> · ${esc(item.released ? "Released" : "Locked")}</span><span class="schedule-status ${item.released ? "completed" : "locked"}">${item.released ? "Released" : "Locked"}</span></p>`).join("") || '<p class="empty">No assignments yet.</p>'}</section>`;
+      return `<section class="panel pad admin-subsection"><div class="row"><h3>${esc(lesson.title)}</h3><span class="label">${list.length} assignments</span></div>${list.map(item => `<p class="row"><span><strong>${esc(item.title)}</strong> · ${esc(item.points ?? 10)} points · ${esc(item.released ? "Released" : "Locked")}</span><span><span class="schedule-status ${item.released ? "completed" : "locked"}">${item.released ? "Released" : "Locked"}</span> <button type="button" class="btn gray" data-delete-assignment="${esc(item.id)}">Delete</button></span></p>`).join("") || '<p class="empty">No assignments yet.</p>'}</section>`;
     }).join("") || '<p class="empty">Create a lesson first.</p>'}
   `;
 }
@@ -3367,6 +3510,7 @@ function adminStudentsPage() {
 
         return `
           <article class="student-performance-card">
+            ${accountAvatar(student.email, student.fullName)}
             <h3>${esc(student.fullName)}</h3>
             <p class="student-meta">${esc(student.email)}</p>
 
@@ -3419,15 +3563,14 @@ function adminStudentsPage() {
                   `).join("")
                 : `<p class="muted">No course enrollment.</p>`}
 
+            <button class="btn light" type="button" data-admin-student="${esc(student.id)}">
+              View student dashboard
+            </button>
             <button class="btn gray" type="button"
                     data-remove-all-enrollments="${esc(student.id)}">
               Remove all enrollments
             </button>
 
-            <button class="btn gray" type="button"
-                    data-delete-student="${esc(student.id)}">
-              Delete student
-            </button>
           </article>
         `;
       }).join("") ||
@@ -3556,6 +3699,7 @@ function adminInstructorsPage() {
 
               return `
                 <article class="student-performance-card">
+                  ${accountAvatar(instructor.email, instructor.fullName || instructor.name)}
                   <h3>${esc(
                     instructor.fullName ||
                     instructor.name ||
@@ -3600,6 +3744,9 @@ function adminInstructorsPage() {
                       `).join("")
                     : `<p class="muted">None assigned</p>`}
 
+                  <button class="btn light" type="button" data-instructor-preview="${esc(instructor.id)}">
+                    View instructor workspace
+                  </button>
                   <button class="btn gray"
                           type="button"
                           data-delete-instructor="${esc(instructor.id)}">
@@ -3613,6 +3760,41 @@ function adminInstructorsPage() {
         `}
   `;
 }
+      function adminInstructorPreview() {
+        if (!isAdmin) return overview();
+        const instructor = adminInstructors.find(item => String(item.id) === String(adminInstructorPreviewId));
+        if (!instructor) return title("Instructor", "This account is no longer available.");
+        const courses = adminInstructorCoursesById[String(instructor.id)] || [];
+        const batches = adminInstructorBatchRows.filter(item => String(item.instructorId) === String(instructor.id));
+        const sessions = adminClassSessions.filter(item => String(item.instructorId) === String(instructor.id));
+        return `<div class="workspace-title"><div><span class="curriculum-kicker">ADMIN VIEW · INSTRUCTOR</span>
+          ${accountAvatar(instructor.email, instructor.fullName || instructor.name, true)}
+          <h1>${esc(instructor.fullName || instructor.name || instructor.email)}</h1>
+          <p>${esc(instructor.email)}</p></div></div>
+          <section class="panel pad"><h2>Edit instructor profile</h2>
+            <form data-admin-instructor-profile="${esc(instructor.id)}" class="form-grid">
+              <label class="field">Full name<input name="fullName" maxlength="120" value="${esc(adminInstructorProfile?.fullName || instructor.fullName || "")}"></label>
+              <label class="field">Phone<input name="phoneNumber" maxlength="30" value="${esc(adminInstructorProfile?.phoneNumber || "")}"></label>
+              <label class="field">Qualification<input name="qualification" maxlength="160" value="${esc(adminInstructorProfile?.qualification || "")}"></label>
+              <label class="field">Specialization<input name="specialization" maxlength="160" value="${esc(adminInstructorProfile?.specialization || "")}"></label>
+              <label class="field">Years of experience<input name="experienceYears" type="number" min="0" max="80" value="${esc(adminInstructorProfile?.experienceYears ?? "")}"></label>
+              <label class="field">About<textarea name="bio" maxlength="1000">${esc(adminInstructorProfile?.bio || "")}</textarea></label>
+              <button class="btn" type="submit">Save instructor details</button>
+            </form>
+          </section>
+          <section class="admin-metric-grid">
+            <article class="admin-metric"><span>Courses assigned</span><strong>${courses.length}</strong></article>
+            <article class="admin-metric"><span>Batches assigned</span><strong>${batches.length}</strong></article>
+            <article class="admin-metric"><span>Scheduled classes</span><strong>${sessions.length}</strong></article>
+          </section>
+          <section class="panel pad"><h2>Assigned courses</h2>
+            ${courses.map(item => `<p>${esc(item.courseName)}</p>`).join("") || '<p class="empty">None assigned.</p>'}
+            <h2>Batches</h2>${batches.map(item => `<p>${esc(item.batchName)}</p>`).join("") || '<p class="empty">None assigned.</p>'}
+            <div class="actions"><button class="btn light" data-page="adminInstructors">Manage assignments</button>
+              <button class="btn light" data-page="manage">Manage classroom</button></div>
+          </section>`;
+      }
+
       function manage() {
         if (!staff()) return overview();
         if (isInstructor) {
@@ -3677,7 +3859,7 @@ function adminInstructorsPage() {
           </div>
 
           ${isAdmin ? `
-            <h2 class="section-heading">Batch and instructor assignments</h2>
+            <h2 class="section-heading" id="admin-batches">Batch and instructor assignments</h2>
             <div class="quick-grid">
               <section class="panel pad">
                 <h3>Create a course batch</h3>
@@ -3699,6 +3881,10 @@ function adminInstructorsPage() {
                 <div id="admin-batch-instructor-list" class="admin-subsection">
                   ${adminBatchInstructors.map(item => `<p>${esc(item.instructorEmail)} · ${esc(item.batchName)}</p>`).join("") || '<small class="muted">Select a batch, then load its instructors.</small>'}
                 </div>
+              </section>
+              <section class="panel pad">
+                <h3>Existing batches</h3>
+                ${batches.map(batch => `<div class="access-row"><div><strong>${esc(batch.name)}</strong><small>${esc(batch.courseName || "Course")}</small></div><button class="btn gray" type="button" data-delete-batch="${esc(batch.id)}">Delete batch</button></div>`).join("") || '<p class="empty">No batches yet.</p>'}
               </section>
               <section class="panel pad">
                 <h3>Create instructor account</h3>
@@ -3772,10 +3958,7 @@ ${students.map(student => `
       <small>${esc(student.email)}</small>
     </div>
     ${isAdmin ? `
-      <button class="btn gray" type="button"
-              data-delete-student="${esc(student.id)}">
-        Delete student
-      </button>
+      <button class="btn light" type="button" data-admin-student="${esc(student.id)}">View learner details</button>
     ` : ""}
   </div>
 `).join("") || '<p class="empty">No students found.</p>'}
@@ -3797,7 +3980,7 @@ ${courses.map(course => `
 `).join("") || '<p class="empty">No courses found.</p>'}
           </section>
 
-          <h2 class="section-heading">Build the curriculum</h2>
+          <h2 class="section-heading" id="admin-curriculum">Build the curriculum</h2>
           <div class="quick-grid">
             <section class="panel pad">
               <h3>Add module</h3>
@@ -3811,7 +3994,7 @@ ${courses.map(course => `
               </form>
             </section>
             <section class="panel pad">
-              <h3>Add lesson</h3>
+              <h3 id="admin-lessons">Add lesson</h3>
               <form data-admin-action="lesson">
                 <label class="field">Module<select name="courseModuleId" required>
                   ${adminOptions(modules, "id", module => `${module.courseName} · ${module.name}`)}
@@ -3827,6 +4010,23 @@ ${courses.map(course => `
             </section>
           </div>
 
+          ${isAdmin ? `<section class="panel pad" id="admin-lesson-links">
+            <h2>Update lesson links</h2>
+            <form data-admin-action="lesson-links" class="form-grid">
+              <label class="field">Lesson<select name="lessonId" required>
+                ${adminOptions(lessons, "id", lesson => `${lesson.moduleName} · ${lesson.title}`)}
+              </select></label>
+              <label class="field">Live meeting URL<input name="liveLink" type="url" placeholder="https://" maxlength="2048"></label>
+              <label class="field">Recording URL<input name="recordingLink" type="url" placeholder="https://" maxlength="2048"></label>
+              <small class="muted">Saving replaces both links; empty fields clear them.</small>
+              <button class="btn" type="submit">Save lesson links</button>
+            </form>
+          </section>` : ""}
+          ${isAdmin ? `<section class="panel pad admin-subsection">
+            <h2>Manage modules and lessons</h2>
+            ${modules.map(module => `<div class="access-row"><div><strong>${esc(module.courseName)} · ${esc(module.name)}</strong></div><button type="button" class="btn gray" data-delete-module="${esc(module.id)}">Delete module</button></div>`).join("") || '<p class="empty">No modules yet.</p>'}
+            ${lessons.map(lesson => `<div class="access-row"><div><strong>${esc(lesson.moduleName)} · ${esc(lesson.title)}</strong></div><button type="button" class="btn gray" data-delete-lesson="${esc(lesson.id)}">Delete lesson</button></div>`).join("") || '<p class="empty">No lessons yet.</p>'}
+          </section>` : ""}
           <h2 class="section-heading">Assignments</h2>
           <div class="quick-grid">
             <section class="panel pad">
@@ -3837,6 +4037,7 @@ ${courses.map(course => `
                 </select></label>
                 <label class="field">Title<input name="title" required maxlength="180"></label>
                 <label class="field">Instructions<textarea name="instructions" required maxlength="10000"></textarea></label>
+                <label class="field">Points (difficulty)<input name="points" type="number" min="1" max="100" value="10" required></label>
                 <button class="btn" type="submit">Create assignment</button>
               </form>
             </section>
@@ -3902,6 +4103,9 @@ ${courses.map(course => `
   <div class="sidebar-caption">ACADEMY DIRECTORY</div>
   <button data-page="adminStudents">${icon("user")} Students</button>
   <button data-page="adminInstructors">${icon("book")} Instructors</button>
+  <button data-manage-section="admin-batches">${icon("calendar")} Batches</button>
+  <button data-manage-section="admin-curriculum">${icon("book")} Build curriculum</button>
+  <button data-manage-section="admin-lessons">${icon("play")} Add lesson</button>
 ` : ""}
         <button data-page="progress" data-student-hide-progress>${icon("chart")} My performance</button>
 
@@ -3967,10 +4171,20 @@ document.querySelectorAll("[data-admin-only]").forEach(element => {
           studentDetail: adminStudentDetail,
           adminStudents: adminStudentsPage,
           adminInstructors: adminInstructorsPage,
+          instructorPreview: adminInstructorPreview,
         };
 
         $("#screen").innerHTML = (screens[page] || overview)();
+        if (page !== "home") {
+          const back = document.createElement("button");
+          back.type = "button";
+          back.className = "btn light workspace-back";
+          back.setAttribute("data-go-back", "");
+          back.textContent = "← Back";
+          $("#screen").prepend(back);
+        }
         renderBulkAssignmentFields($("#bulk-assignment-count")?.value || 1);
+        void hydratePhotos();
 
         document.querySelectorAll(
           ".academy-sidebar [data-page], .subnav [data-page], .drawer [data-page]"
@@ -3993,6 +4207,7 @@ document.querySelectorAll("[data-admin-only]").forEach(element => {
       }
 
       function navigate(next) {
+        if (next !== page) pageHistory.push(page);
         page = next;
         drawer(false);
         render();
@@ -4038,7 +4253,12 @@ document.addEventListener("change", event => {
     renderBulkAssignmentFields(event.target.value);
     return;
   }
- if (isAdmin && event.target.id === "admin-students-course") {
+  if (isAdmin && event.target.id === "admin-curriculum-course") {
+    adminCurriculumCourseId = event.target.value;
+    render();
+    return;
+  }
+  if (isAdmin && event.target.id === "admin-students-course") {
   adminStudentsCourseId = event.target.value;
   render();
   return;
@@ -4127,9 +4347,61 @@ if (isAdmin && event.target.id === "admin-instructors-batch") {
   renderAccessControls();
   toast("Student access updated in this browser.");
 });
+      document.addEventListener("keydown", event => {
+        if (event.key !== "Tab" || !event.target.matches("textarea.code-editor")) return;
+        event.preventDefault();
+        const editor = event.target;
+        const start = editor.selectionStart;
+        editor.setRangeText("    ", start, editor.selectionEnd, "end");
+      });
       document.addEventListener("click", async event => {
         const button = event.target.closest("button");
         if (!button) return;
+        if (isAdmin && (button.hasAttribute("data-delete-module") || button.hasAttribute("data-delete-lesson") || button.hasAttribute("data-delete-assignment") || button.hasAttribute("data-delete-batch") || button.hasAttribute("data-delete-class-session"))) {
+          const kind = button.hasAttribute("data-delete-module") ? "module" : button.hasAttribute("data-delete-lesson") ? "lesson" : button.hasAttribute("data-delete-batch") ? "batch" : button.hasAttribute("data-delete-class-session") ? "classSession" : "assignment";
+          const id = Number(button.dataset[`delete${kind[0].toUpperCase()}${kind.slice(1)}`]);
+          if (!Number.isSafeInteger(id) || id <= 0) return;
+          button.disabled = true;
+          try {
+            if (!await deleteWithAdminConfirmation(`/api/admin/${kind === "batch" ? "batches" : kind === "classSession" ? "class-sessions" : kind + "s"}/${id}`,
+                kind === "assignment"
+                  ? "Permanently delete this assignment AND all student submissions for it? This cannot be undone."
+                  : `Permanently delete this ${kind === "classSession" ? "upcoming class" : kind}? Connected records may prevent deletion.`)) {
+              button.disabled = false;
+              return;
+            }
+            await loadAdminData();
+            render();
+            toast(`${kind} deleted.`);
+          } catch (error) {
+            button.disabled = false;
+            toast(`Cannot delete ${kind}: ${error.message}`);
+          }
+          return;
+        }
+        if (button.hasAttribute("data-go-back")) {
+          page = pageHistory.pop() || "home";
+          render();
+          $("#main").focus();
+          return;
+        }
+        if (button.dataset.manageSection && isAdmin) {
+          navigate("manage");
+          document.getElementById(button.dataset.manageSection)?.scrollIntoView({ behavior: "smooth" });
+          return;
+        }
+        if (button.dataset.instructorPreview && isAdmin) {
+          adminInstructorPreviewId = button.dataset.instructorPreview;
+          adminInstructorProfile = null;
+          navigate("instructorPreview");
+          try {
+            adminInstructorProfile = await apiJson(`/api/admin/instructors/${Number(adminInstructorPreviewId)}/profile`);
+            render();
+          } catch (error) {
+            toast("Could not load instructor profile: " + error.message);
+          }
+          return;
+        }
         if (isAdmin) {
   let path = "";
   let message = "";
@@ -4179,12 +4451,13 @@ if (isAdmin && event.target.id === "admin-instructors-batch") {
   }
 
   if (path) {
-    if (!window.confirm(message)) return;
-
     button.disabled = true;
 
     try {
-      await apiJson(path, { method: "DELETE" });
+      if (!await deleteWithAdminConfirmation(path, message)) {
+        button.disabled = false;
+        return;
+      }
       await loadAdminData();
 
       if (refreshInstructors) {
@@ -4225,19 +4498,18 @@ if (
   const kind = deletingStudent ? "student" : "course";
   const name = deletingStudent ? item.fullName : item.name;
 
-  if (!window.confirm(
-    `Permanently delete ${kind} "${name}"? This cannot be undone.`
-  )) {
-    return;
-  }
-
   button.disabled = true;
 
   try {
-    await apiJson(
+    if (!await deleteWithAdminConfirmation(
       `/api/admin/${deletingStudent ? "students" : "courses"}/${id}`,
-      { method: "DELETE" }
-    );
+      deletingStudent
+        ? `Permanently delete student "${name}", their account, enrollments, submissions, and learning history? This cannot be undone.`
+        : `Permanently delete course "${name}"? This cannot be undone.`
+    )) {
+      button.disabled = false;
+      return;
+    }
 
     await loadAdminData();
     render();
@@ -4414,6 +4686,112 @@ if (
 
         event.preventDefault();
         const data = new FormData(form);
+
+        if (form.hasAttribute("data-account-photo")) {
+          const file = data.get("photo");
+          if (!(file instanceof File) || !file.size || file.size > 1024 * 1024) {
+            toast("Choose a photo smaller than 1 MB.");
+            return;
+          }
+          try {
+            signedInAccount = await apiJson("/api/account/me/photo", {
+              method: "POST", body: data
+            });
+            const email = String(tokenClaims.sub).toLowerCase();
+            if (photoCache.get(email)) URL.revokeObjectURL(photoCache.get(email));
+            photoCache.delete(email);
+            render();
+            toast("Photo updated.");
+          } catch (error) {
+            toast("Could not upload photo: " + error.message);
+          }
+          return;
+        }
+
+        if (form.hasAttribute("data-admin-profile") && isAdmin) {
+          const years = String(data.get("experienceYears") || "").trim();
+          try {
+            signedInAccount = await apiJson("/api/account/me", {
+              method: "PUT",
+              body: JSON.stringify({
+                fullName: String(data.get("fullName") || "").trim(),
+                phoneNumber: String(data.get("phoneNumber") || "").trim(),
+                qualification: String(data.get("qualification") || "").trim(),
+                specialization: String(data.get("specialization") || "").trim(),
+                experienceYears: years ? Number(years) : null,
+                bio: String(data.get("bio") || "").trim()
+              })
+            });
+            render();
+            toast("Administrator profile saved.");
+          } catch (error) {
+            toast("Could not save profile: " + error.message);
+          }
+          return;
+        }
+
+        if (form.dataset.adminStudentProfile && isAdmin) {
+          const id = Number(form.dataset.adminStudentProfile);
+          try {
+            await apiJson(`/api/admin/students/${id}/profile`, {
+              method: "PUT",
+              body: JSON.stringify({
+                ...(adminLearnerDashboard?.profile || {}),
+                name: String(data.get("name") || "").trim(),
+                email: String(data.get("email") || "").trim(),
+                phoneNumber: String(data.get("phoneNumber") || "").trim(),
+                education: String(data.get("education") || "").trim()
+              })
+            });
+            await loadAdminData();
+            adminLearnerDashboard = await apiJson(`/api/admin/students/${id}/dashboard`);
+            render();
+            toast("Learner profile updated.");
+          } catch (error) {
+            toast("Could not update learner: " + error.message);
+          }
+          return;
+        }
+        if (form.dataset.adminStudentEnroll && isAdmin) {
+          const id = Number(form.dataset.adminStudentEnroll);
+          try {
+            await apiJson("/api/enrollments", {
+              method: "POST", body: JSON.stringify({
+                studentId: id, courseId: Number(data.get("courseId"))
+              })
+            });
+            await loadAdminData();
+            adminLearnerDashboard = await apiJson(`/api/admin/students/${id}/dashboard`);
+            render();
+            toast("Learner enrolled in the course.");
+          } catch (error) {
+            toast("Could not enroll learner: " + error.message);
+          }
+          return;
+        }
+        if (form.dataset.adminInstructorProfile && isAdmin) {
+          const id = Number(form.dataset.adminInstructorProfile);
+          const years = String(data.get("experienceYears") || "").trim();
+          try {
+            adminInstructorProfile = await apiJson(`/api/admin/instructors/${id}/profile`, {
+              method: "PUT",
+              body: JSON.stringify({
+                fullName: String(data.get("fullName") || "").trim(),
+                phoneNumber: String(data.get("phoneNumber") || "").trim(),
+                qualification: String(data.get("qualification") || "").trim(),
+                specialization: String(data.get("specialization") || "").trim(),
+                experienceYears: years ? Number(years) : null,
+                bio: String(data.get("bio") || "").trim()
+              })
+            });
+            await loadAdminData();
+            render();
+            toast("Instructor profile updated.");
+          } catch (error) {
+            toast("Could not update instructor: " + error.message);
+          }
+          return;
+        }
 
         if (form.dataset.studentProfileField && isStudent) {
           const updatedProfile = {
@@ -4610,12 +4988,21 @@ if (form.dataset.instructorRelease && isInstructor) {
                   recordingLink: String(data.get("recordingLink") || "").trim()
                 })
               });
+            } else if (action === "lesson-links" && isAdmin) {
+              await apiJson(`/api/lessons/${Number(data.get("lessonId"))}/links`, {
+                method: "PUT", headers: jsonHeaders,
+                body: JSON.stringify({
+                  liveLink: String(data.get("liveLink") || "").trim(),
+                  recordingLink: String(data.get("recordingLink") || "").trim()
+                })
+              });
             } else if (action === "assignment") {
               await apiJson(`/api/assignments/lessons/${Number(data.get("lessonId"))}`, {
                 method: "POST", headers: jsonHeaders,
                 body: JSON.stringify({
                   title: String(data.get("title") || "").trim(),
-                  instructions: String(data.get("instructions") || "").trim()
+                  instructions: String(data.get("instructions") || "").trim(),
+                  points: Number(data.get("points"))
                 })
               });
             } else if (action === "release") {
@@ -4649,7 +5036,8 @@ if (form.dataset.instructorRelease && isInstructor) {
               const count = Number(data.get("assignmentCount"));
               const assignments = Array.from({ length: count }, (_, index) => ({
                 title: String(data.get(`assignmentTitle${index}`) || "").trim(),
-                instructions: String(data.get(`assignmentInstructions${index}`) || "").trim()
+                instructions: String(data.get(`assignmentInstructions${index}`) || "").trim(),
+                points: Number(data.get(`assignmentPoints${index}`))
               }));
               await apiJson(`/api/assignments/lessons/${Number(data.get("lessonId"))}/bulk`, {
                 method: "POST", headers: jsonHeaders,
@@ -5054,6 +5442,7 @@ if (form.dataset.backendAssignment && !staff()) {
 
       async function startDashboard() {
         try {
+          signedInAccount = await apiJson("/api/account/me");
           if (isAdmin) {
             await loadAdminData();
           } else if (isInstructor) {

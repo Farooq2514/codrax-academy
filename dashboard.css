@@ -2328,3 +2328,97 @@
   outline-offset: 4px;
 }
 }
+/* Dashboard refinements */
+:root:not([data-theme="dark"]) {
+  --background: #EEF3FA;
+  --surface: #FFFFFF;
+  --navy: #172C4A;
+  --text: #33455E;
+  --muted: #64748B;
+  --line: #D8E2EF;
+  --blue: #1D5FD0;
+  --blue-dark: #164CAC;
+  --blue-soft: #E8F1FF;
+  --shadow: 0 14px 36px rgba(22, 48, 86, .065);
+}
+:root:not([data-theme="dark"]) body {
+  background:
+    radial-gradient(circle at 85% -10%, #DCEAFE 0, transparent 38%),
+    linear-gradient(145deg, #F6F8FC, #EAF0F8);
+}
+:root:not([data-theme="dark"]) .panel,
+:root:not([data-theme="dark"]) .student-performance-card,
+:root:not([data-theme="dark"]) .admin-metric,
+:root:not([data-theme="dark"]) .curriculum-module {
+  border-color: #DCE5F1;
+  box-shadow: var(--shadow);
+}
+:root:not([data-theme="dark"]) .panel:hover,
+:root:not([data-theme="dark"]) .student-performance-card:hover {
+  border-color: #B9D0EF;
+}
+.workspace-back {
+  margin-bottom: 18px;
+  padding: 8px 15px;
+}
+.admin-course-filter { max-width: 340px; margin: 16px 0; }
+.video-action {
+  display: inline-flex;
+  width: 48px;
+  height: 44px;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.video-action .ui-icon { width: 23px; height: 23px; }
+button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visible,
+input:focus-visible { outline: 3px solid #77A7F2; outline-offset: 3px; }
+[hidden] { display: none !important; }
+.code-editor {
+  min-height: 270px;
+  width: 100%;
+  padding: 18px;
+  border-radius: 12px;
+  background: #0F1728;
+  border: 1px solid #304361;
+  color: #F3F7FE;
+  font: 14px/1.6 Consolas, "Cascadia Code", "Courier New", monospace;
+  resize: vertical;
+  tab-size: 4;
+  white-space: pre;
+  overflow-x: auto;
+}
+.admin-profile-card { display: flex; align-items: center; gap: 24px; }
+.admin-profile-avatar {
+  flex: none;
+  width: 76px;
+  height: 76px;
+  display: grid;
+  place-items: center;
+  border-radius: 20px;
+  background: linear-gradient(145deg, #174480, #3778CF);
+  color: white;
+  font-size: 30px;
+  font-weight: 800;
+}
+@media (max-width: 640px) { .admin-profile-card { align-items: flex-start; } }
+
+.account-avatar {
+  display: inline-grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  margin: 0 0 10px;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 800;
+  background-color: #365b8a;
+  background-position: center;
+  background-size: cover;
+  box-shadow: 0 5px 16px rgba(20, 43, 76, .16);
+}
+.account-avatar-large { width: 80px; height: 80px; font-size: 24px; border-radius: 22px; }
+.account-avatar[style*="background-image"] { color: transparent; }
+.account-photo-form { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; margin-bottom: 20px; }
+.account-photo-form .field { flex: 1; min-width: 220px; }
