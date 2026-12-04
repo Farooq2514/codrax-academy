@@ -42,10 +42,6 @@ logoutButton.addEventListener("click", sendToLogin);
 
 let tokenClaims;
 
-try {
-  const tokenParts = token?.split(".");
-}
-
   try {
     const tokenParts = token?.split(".");
     if (!tokenParts || tokenParts.length !== 3) {
