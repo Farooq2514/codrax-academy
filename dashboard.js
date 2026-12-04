@@ -14,19 +14,14 @@
     sessionStorage.removeItem("codraxUserRole");
     window.location.replace("login.html");
   }
+
 // Available to admin, instructor and student.
 const topbar = document.querySelector(".topbar");
 
 if (topbar) {
-  const themeButton = document.querySelector("#theme-toggle");
-
-  if (!topbar.querySelector('a[href="./index.html"], a[href="index.html"]')) {
-    const websiteLink = document.createElement("a");
-    websiteLink.href = "./index.html";
-    websiteLink.className = "top-chip";
-    websiteLink.textContent = "Website";
-    topbar.insertBefore(websiteLink, themeButton);
-  }
+  topbar
+    .querySelectorAll('a[href="./index.html"], a[href="index.html"]')
+    .forEach(link => link.remove());
 
   let logoutButton = document.querySelector("#logout-button");
 
@@ -36,21 +31,14 @@ if (topbar) {
     logoutButton.type = "button";
     logoutButton.className = "top-chip";
     logoutButton.textContent = "Log out";
-    topbar.insertBefore(logoutButton, themeButton);
+    topbar.insertBefore(
+      logoutButton,
+      document.querySelector("#theme-toggle")
+    );
   }
 
-  logoutButton.addEventListener("click", () => {
-    [
-      "codraxAccessToken",
-      "codraxTokenType",
-      "codraxUserEmail",
-      "codraxUserRole"
-    ].forEach(key => sessionStorage.removeItem(key));
-
-    window.location.replace("./index.html");
-  });
+  logoutButton.addEventListener("click", sendToLogin);
 }
-  let tokenClaims;
 
   try {
     const tokenParts = token?.split(".");
@@ -3422,7 +3410,15 @@ function adminStudentsPage() {
                     </div>
                   `).join("")
                 : `<p class="muted">No course enrollment.</p>`}
-
+<button class="btn gray" type="button"
+        data-remove-enrollment="${esc(student.id)}"
+        data-course-id="${esc(row.courseId)}">
+  Remove enrollment
+</button>
+<button class="btn gray" type="button"
+        data-remove-all-enrollments="${esc(student.id)}">
+  Remove all enrollments
+</button>
             <button class="btn gray" type="button"
                     data-delete-student="${esc(student.id)}">
               Delete student
@@ -3559,19 +3555,50 @@ function adminInstructorsPage() {
                     instructor.name ||
                     instructor.email
                   )}</h3>
-                  <p class="student-meta">${esc(instructor.email)}</p>
-                  <p>
-                    <strong>Courses:</strong>
-                    ${courses.map(row =>
-                      esc(row.courseName)
-                    ).join(", ") || "None assigned"}
+
+                  <p class="student-meta">
+                    ${esc(instructor.email)}
                   </p>
-                  <p>
-                    <strong>Batches:</strong>
-                    ${assignedBatches.map(row =>
-                      esc(row.batchName)
-                    ).join(", ") || "None assigned"}
-                  </p>
+
+                  <p><strong>Courses:</strong></p>
+
+                  ${courses.length
+                    ? courses.map(row => `
+                        <div class="access-row">
+                          <span>${esc(row.courseName)}</span>
+
+                          <button class="btn gray"
+                                  type="button"
+                                  data-unassign-course="${esc(row.courseId)}"
+                                  data-instructor-id="${esc(instructor.id)}">
+                            Remove course
+                          </button>
+                        </div>
+                      `).join("")
+                    : `<p class="muted">None assigned</p>`}
+
+                  <p><strong>Batches:</strong></p>
+
+                  ${assignedBatches.length
+                    ? assignedBatches.map(row => `
+                        <div class="access-row">
+                          <span>${esc(row.batchName)}</span>
+
+                          <button class="btn gray"
+                                  type="button"
+                                  data-unassign-batch="${esc(row.batchId)}"
+                                  data-instructor-id="${esc(instructor.id)}">
+                            Remove batch
+                          </button>
+                        </div>
+                      `).join("")
+                    : `<p class="muted">None assigned</p>`}
+
+                  <button class="btn gray"
+                          type="button"
+                          data-delete-instructor="${esc(instructor.id)}">
+                    Delete instructor
+                  </button>
                 </article>
               `;
             }).join("") ||
@@ -4097,6 +4124,78 @@ if (isAdmin && event.target.id === "admin-instructors-batch") {
       document.addEventListener("click", async event => {
         const button = event.target.closest("button");
         if (!button) return;
+        if (isAdmin) {
+  let path = "";
+  let message = "";
+  let refreshInstructors = false;
+
+  const studentId = Number(
+    button.dataset.removeEnrollment ??
+    button.dataset.removeAllEnrollments
+  );
+  const courseId = Number(button.dataset.courseId);
+  const instructorId = Number(
+    button.dataset.instructorId ??
+    button.dataset.deleteInstructor
+  );
+
+  if (button.hasAttribute("data-remove-enrollment")) {
+    if (!Number.isSafeInteger(studentId) ||
+        !Number.isSafeInteger(courseId)) return;
+
+    path = `/api/admin/enrollments/students/${studentId}/courses/${courseId}`;
+    message = "Remove this student's enrollment in this course?";
+  } else if (button.hasAttribute("data-remove-all-enrollments")) {
+    if (!Number.isSafeInteger(studentId)) return;
+
+    path = `/api/admin/enrollments/students/${studentId}`;
+    message = "Remove ALL course enrollments for this student?";
+  } else if (button.hasAttribute("data-unassign-course")) {
+    if (!Number.isSafeInteger(instructorId) ||
+        !Number.isSafeInteger(Number(button.dataset.unassignCourse))) return;
+
+    path = `/api/instructors/${instructorId}/courses/${button.dataset.unassignCourse}`;
+    message = "Remove this course from the instructor?";
+    refreshInstructors = true;
+  } else if (button.hasAttribute("data-unassign-batch")) {
+    if (!Number.isSafeInteger(instructorId) ||
+        !Number.isSafeInteger(Number(button.dataset.unassignBatch))) return;
+
+    path = `/api/batches/${button.dataset.unassignBatch}/instructors/${instructorId}`;
+    message = "Remove this batch from the instructor?";
+    refreshInstructors = true;
+  } else if (button.hasAttribute("data-delete-instructor")) {
+    if (!Number.isSafeInteger(instructorId)) return;
+
+    path = `/api/admin/instructors/${instructorId}`;
+    message = "Permanently delete this instructor account?";
+    refreshInstructors = true;
+  }
+
+  if (path) {
+    if (!window.confirm(message)) return;
+
+    button.disabled = true;
+
+    try {
+      await apiJson(path, { method: "DELETE" });
+      await loadAdminData();
+
+      if (refreshInstructors) {
+        adminInstructorDirectoryLoaded = false;
+        await loadAdminInstructorDirectory();
+      }
+
+      render();
+      toast("Change saved.");
+    } catch (error) {
+      button.disabled = false;
+      toast(`Could not complete action: ${error.message}`);
+    }
+
+    return;
+  }
+}
 if (
   isAdmin &&
   (button.hasAttribute("data-delete-student") ||
