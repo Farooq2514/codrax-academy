@@ -3409,25 +3409,29 @@ function adminStudentsPage() {
                       <p class="muted">
                         Attendance: ${esc(row.attendancePercent ?? 0)}%
                       </p>
+
+                      <button class="btn gray" type="button"
+                              data-remove-enrollment="${esc(student.id)}"
+                              data-course-id="${esc(row.courseId)}">
+                        Remove enrollment
+                      </button>
                     </div>
                   `).join("")
                 : `<p class="muted">No course enrollment.</p>`}
-<button class="btn gray" type="button"
-        data-remove-enrollment="${esc(student.id)}"
-        data-course-id="${esc(row.courseId)}">
-  Remove enrollment
-</button>
-<button class="btn gray" type="button"
-        data-remove-all-enrollments="${esc(student.id)}">
-  Remove all enrollments
-</button>
+
+            <button class="btn gray" type="button"
+                    data-remove-all-enrollments="${esc(student.id)}">
+              Remove all enrollments
+            </button>
+
             <button class="btn gray" type="button"
                     data-delete-student="${esc(student.id)}">
               Delete student
             </button>
           </article>
         `;
-      }).join("") || `<p class="empty">No students match this course.</p>`}
+      }).join("") ||
+        `<p class="empty">No students match this course.</p>`}
     </section>
   `;
 }
