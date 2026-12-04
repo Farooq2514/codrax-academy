@@ -37,7 +37,13 @@ if (topbar) {
     );
   }
 
-  logoutButton.addEventListener("click", sendToLogin);
+logoutButton.addEventListener("click", sendToLogin);
+}
+
+let tokenClaims;
+
+try {
+  const tokenParts = token?.split(".");
 }
 
   try {
