@@ -336,6 +336,29 @@
   font-size: 13px;
   cursor: pointer;
 }
+.text-link {
+  width: auto;
+  min-height: 0;
+  margin: 14px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: #9bc2ff;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 650;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.flow-panel[hidden] {
+  display: none;
+}
+
+.flow-panel h2 {
+  margin-bottom: 8px;
+}
   </style>
 </head>
 
@@ -393,7 +416,50 @@
 
         <button id="submit-button" type="submit">Sign in</button>
       </form>
+<button id="forgot-password-link" class="text-link" type="button">
+  Forgot password?
+</button>
 
+<section id="forgot-panel" class="flow-panel" hidden>
+  <h2>Reset your password</h2>
+  <p class="login-intro">
+    Enter your account email. If it matches an account, we’ll send a reset link.
+  </p>
+
+  <form id="forgot-form">
+    <label for="reset-email">Email address</label>
+    <input id="reset-email" type="email"
+           autocomplete="email" required maxlength="150">
+    <button type="submit">Send reset link</button>
+  </form>
+
+  <button id="back-to-login-from-forgot" class="text-link" type="button">
+    Back to sign in
+  </button>
+</section>
+
+<section id="set-password-panel" class="flow-panel" hidden>
+  <h2>Choose a password</h2>
+  <p class="login-intro">
+    Use at least 8 characters. This link can only be used once.
+  </p>
+
+  <form id="set-password-form">
+    <label for="new-password">New password</label>
+    <input id="new-password" type="password"
+           autocomplete="new-password" minlength="8" maxlength="72" required>
+
+    <label for="confirm-password">Confirm new password</label>
+    <input id="confirm-password" type="password"
+           autocomplete="new-password" minlength="8" maxlength="72" required>
+
+    <button type="submit">Save password</button>
+  </form>
+
+  <button id="back-to-login-from-reset" class="text-link" type="button">
+    Back to sign in
+  </button>
+</section>
       <p class="secure-note">Secure sign-in · Your learning journey continues here</p>
       <p id="result" role="status" aria-live="polite"></p>
       <p id="login-help" class="secure-note" hidden></p>
@@ -408,6 +474,130 @@
   const result = document.querySelector("#result");
   const submitButton = document.querySelector("#submit-button");
   const loginHelp = document.querySelector("#login-help");
+  const forgotLink = document.querySelector("#forgot-password-link");
+const forgotPanel = document.querySelector("#forgot-panel");
+const resetPanel = document.querySelector("#set-password-panel");
+const resetToken = new URLSearchParams(window.location.search).get("token");
+
+function showLoginFlow(flow) {
+  const isLogin = flow === "login";
+
+  form.hidden = !isLogin;
+  forgotLink.hidden = !isLogin;
+  forgotPanel.hidden = flow !== "forgot";
+  resetPanel.hidden = flow !== "reset";
+
+  document.querySelector(".login-panel > h2").hidden = !isLogin;
+  document.querySelector(".login-panel > .login-intro").hidden = !isLogin;
+  document.querySelector(".login-panel > .secure-note").hidden = !isLogin;
+
+  if (flow === "forgot") {
+    document.querySelector("#reset-email").value =
+      document.querySelector("#email").value.trim();
+  }
+}
+
+if (resetToken) {
+  showLoginFlow("reset");
+} else if (new URLSearchParams(window.location.search).get("mode") === "forgot") {
+  showLoginFlow("forgot");
+}
+
+forgotLink.addEventListener("click", () => showLoginFlow("forgot"));
+
+document.querySelector("#back-to-login-from-forgot")
+  .addEventListener("click", () => showLoginFlow("login"));
+
+document.querySelector("#back-to-login-from-reset")
+  .addEventListener("click", () => {
+    window.history.replaceState({}, "", window.location.pathname);
+    showLoginFlow("login");
+  });
+
+document.querySelector("#forgot-form").addEventListener("submit", async event => {
+  event.preventDefault();
+
+  const button = event.currentTarget.querySelector('button[type="submit"]');
+  button.disabled = true;
+  result.className = "";
+  result.textContent = "Sending reset instructions…";
+
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/api/auth/password-reset/request`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: document.querySelector("#reset-email").value.trim()
+        })
+      }
+    );
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.message || data.error || "Could not request a reset.");
+    }
+
+    result.className = "success";
+    result.textContent = data.message ||
+      "If an account exists for that email, reset instructions have been sent.";
+  } catch (error) {
+    result.className = "error";
+    result.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+
+document.querySelector("#set-password-form").addEventListener("submit", async event => {
+  event.preventDefault();
+
+  const button = event.currentTarget.querySelector('button[type="submit"]');
+  const password = document.querySelector("#new-password").value;
+  const confirmation = document.querySelector("#confirm-password").value;
+
+  if (password !== confirmation) {
+    result.className = "error";
+    result.textContent = "The passwords do not match.";
+    return;
+  }
+
+  button.disabled = true;
+  result.className = "";
+  result.textContent = "Saving your password…";
+
+  try {
+    const response = await fetch(
+      `${API_BASE_URL}/api/auth/password-reset/confirm`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: resetToken, password })
+      }
+    );
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      throw new Error(
+        data.message || data.error ||
+        "This reset link is invalid or expired. Request a new one."
+      );
+    }
+
+    result.className = "success";
+    result.textContent = "Password saved. You can now sign in.";
+    document.querySelector("#new-password").value = "";
+    document.querySelector("#confirm-password").value = "";
+    window.history.replaceState({}, "", window.location.pathname);
+    showLoginFlow("login");
+  } catch (error) {
+    result.className = "error";
+    result.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
   let failedAttempts = 0;
 
   const passwordInput = document.querySelector("#password");

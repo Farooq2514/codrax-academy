@@ -3888,11 +3888,15 @@ function adminInstructorsPage() {
               </section>
               <section class="panel pad">
                 <h3>Create instructor account</h3>
-                <form data-admin-action="instructor">
-                  <label class="field">Email<input name="email" type="email" required maxlength="150"></label>
-                  <label class="field">Temporary password<input name="password" type="password" required minlength="8" maxlength="72"></label>
-                  <button class="btn" type="submit">Create instructor</button>
-                </form>
+               <form data-admin-action="instructor">
+  <label class="field">
+    Email
+    <input name="email" type="email" required maxlength="150">
+  </label>
+  <button class="btn" type="submit">
+    Create instructor and email setup link
+  </button>
+</form>
               </section>
             </div>
 
@@ -3919,11 +3923,18 @@ function adminInstructorsPage() {
               <section class="panel pad">
                 <h3>Create student account</h3>
                 <form data-admin-action="student">
-                  <label class="field">Full name<input name="fullName" required maxlength="100"></label>
-                  <label class="field">Email<input name="email" type="email" required maxlength="150"></label>
-                  <label class="field">Temporary password<input name="password" type="password" required minlength="8" maxlength="72"></label>
-                  <button class="btn" type="submit">Create student</button>
-                </form>
+  <label class="field">
+    Full name
+    <input name="fullName" required maxlength="100">
+  </label>
+  <label class="field">
+    Email
+    <input name="email" type="email" required maxlength="150">
+  </label>
+  <button class="btn" type="submit">
+    Create student and email setup link
+  </button>
+</form>
               </section>
               <section class="panel pad">
                 <h3>Create course</h3>
@@ -4933,16 +4944,24 @@ if (form.dataset.instructorRelease && isInstructor) {
           const action = form.dataset.adminAction;
           const jsonHeaders = { "Content-Type": "application/json" };
           try {
-            if (action === "student") {
-              await apiJson("/api/students", {
-                method: "POST", headers: jsonHeaders,
-                body: JSON.stringify({
-                  fullName: String(data.get("fullName") || "").trim(),
-                  email: String(data.get("email") || "").trim(),
-                  password: String(data.get("password") || "")
-                })
-              });
-            } else if (action === "instructor" && isAdmin) {
+         if (action === "student") {
+  await apiJson("/api/students", {
+    method: "POST",
+    headers: jsonHeaders,
+    body: JSON.stringify({
+      fullName: String(data.get("fullName") || "").trim(),
+      email: String(data.get("email") || "").trim()
+    })
+  });
+} else if (action === "instructor" && isAdmin) {
+  await apiJson("/api/instructors", {
+    method: "POST",
+    headers: jsonHeaders,
+    body: JSON.stringify({
+      email: String(data.get("email") || "").trim()
+    })
+  });
+}  else if (action === "instructor" && isAdmin) {
               await apiJson("/api/instructors", {
                 method: "POST", headers: jsonHeaders,
                 body: JSON.stringify({
@@ -5401,7 +5420,8 @@ if (form.dataset.backendAssignment && !staff()) {
         }
 
         if (/\bta\b|doubt|support|help/.test(q)) {
-          return "Open TA & mentor support. Share your batch, lesson and attempted solution when asking for help.";
+          const supportEmail = window.CODRAX_DASHBOARD_CONFIG?.supportEmail || "codraxacademy@gmail.com";
+          return `Open TA & mentor support. Share your batch, lesson and attempted solution when asking for help. For account or access issues, email ${supportEmail}.`;
         }
 
         if (/update|announcement/.test(q)) {

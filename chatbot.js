@@ -6,7 +6,7 @@
   const courses = window.CODRAX_COURSES || [];
   const packageData = window.CODRAX_PACKAGE;
   const money = amount => "₹" + Number(amount).toLocaleString("en-IN");
-  const contact = "Call +91 70754 05512 or email codestart9989@gmail.com.";
+  const contact = "Call +91 70754 05512 or email codraxacademy@gmail.com.";
 
   function getCourse(id) {
     const resolved = window.CODRAX_COURSE_ALIASES?.[id] || id;
