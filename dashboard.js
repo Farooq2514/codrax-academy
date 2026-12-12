@@ -582,10 +582,13 @@ let backendCurriculumError = null;
 let adminStudents = [];
 let adminCourses = [];
 let adminModules = [];
+let adminGrantableModules = [];
 let adminLessons = [];
 let adminAssignments = [];
 let adminAttendance = [];
 let adminAccessByStudent = {};
+let adminStudentModuleGrants = {};
+let adminInstructorModuleGrants = {};
 let adminPendingSubmissions = [];
 let adminDashboardSummary = null;
 let adminBatches = [];
@@ -593,6 +596,8 @@ let adminInstructors = [];
 let adminStudentsCourseId = "";
 let adminCurriculumCourseId = "";
 let adminInstructorPreviewId = "";
+let adminModuleStudentId = "";
+let adminModuleInstructorId = "";
 let adminInstructorProfile = null;
 let adminInstructorsCourseId = "";
 let adminInstructorsBatchId = "";
@@ -1279,15 +1284,16 @@ function canAccessResource(studentId, lessonId, resource) {
       }
 
       function instructorCourseCards() {
-        return instructorCourses.length
-          ? `<section class="upcoming-grid">${instructorCourses.map(course => {
-              const modules = instructorModules.filter(module => Number(module.courseId) === Number(course.courseId));
-              const moduleIds = new Set(modules.map(module => Number(module.id)));
-              const lessons = instructorLessons.filter(lesson => moduleIds.has(Number(lesson.courseModuleId)));
+        const assignedCourses = instructorCourses.length
+          ? instructorCourses.map(course => {
               const students = instructorEnrollments.filter(enrollment => Number(enrollment.courseId) === Number(course.courseId));
-              return `<article class="upcoming-lesson"><span class="label green">Assigned course</span><h3>${esc(course.courseName || "Course")}</h3><p>${modules.length} modules · ${lessons.length} lessons · ${students.length} enrolled students</p><button class="btn light" data-page="progress">View student progress</button></article>`;
-            }).join("")}</section>`
-          : `<p class="empty">${instructorLoadError ? `Could not load your assigned courses: ${esc(instructorLoadError)}` : "No courses are assigned to your instructor account yet. Ask an administrator to assign a course."}</p>`;
+              return `<article class="upcoming-lesson"><span class="label green">Assigned course</span><h3>${esc(course.courseName || "Course")}</h3><p>${students.length} enrolled students</p><button class="btn light" data-page="progress">View student progress</button></article>`;
+            }).join("")
+          : `<p class="empty">No courses are assigned to your instructor account yet. Ask an administrator to assign a course.</p>`;
+        const assignedModules = instructorModules.length
+          ? `<article class="upcoming-lesson"><span class="label green">Module access</span><h3>${instructorModules.length} assigned modules</h3><p>${instructorModules.map(module => esc(module.name)).join(" · ")}</p><button class="btn light" data-page="curriculum">View assigned syllabus</button></article>`
+          : `<p class="empty">No modules are assigned to your account yet. Ask an administrator to grant module access.</p>`;
+        return `<section class="upcoming-grid">${assignedCourses}${assignedModules}</section>`;
       }
 function dashboardEventDate(event) {
   const raw = event?.startsAt || event?.scheduledAt;
@@ -2339,20 +2345,19 @@ function classroomPage() {
                 }))
             }))
           : isInstructor
-            ? (instructorCourses || []).map(course => ({
-                courseName: course.courseName,
-                courseCode: course.courseCode || "",
-                modules: (instructorModules || [])
-                  .filter(module => Number(module.courseId) === Number(course.courseId))
-                  .sort((a, b) => Number(a.moduleOrder || 0) - Number(b.moduleOrder || 0))
-                  .map(module => ({
+            ? (instructorModules || []).length
+              ? [{
+                  courseName: "Your assigned modules",
+                  courseCode: "",
+                  modules: (instructorModules || []).map(module => ({
                     moduleName: module.name,
                     moduleOrder: module.moduleOrder,
                     lessons: (instructorLessons || [])
                       .filter(lesson => Number(lesson.courseModuleId) === Number(module.id))
                       .sort((a, b) => Number(a.lessonOrder || 0) - Number(b.lessonOrder || 0))
                   }))
-              }))
+                }]
+              : []
           : (Array.isArray(backendCurriculum) ? backendCurriculum : []);
 
         const visibleCourses = isAdmin && adminCurriculumCourseId
@@ -2367,7 +2372,7 @@ function classroomPage() {
         const helperText = isAdmin
           ? "Courses, modules and lessons currently stored in the academy."
           : isInstructor
-            ? "Only courses assigned to your instructor account are shown here."
+            ? "Only modules granted to your instructor account are shown here."
           : "Your enrolled course structure and permitted lesson resources.";
 
         return `
@@ -2399,7 +2404,7 @@ function classroomPage() {
           <section>
             <div class="curriculum-section-title">
               <h2>Complete learning sequence</h2>
-              <span>${isAdmin ? "Current academy structure" : isInstructor ? "Your assigned courses" : "Your enrolled courses"}</span>
+              <span>${isAdmin ? "Current academy structure" : isInstructor ? "Your assigned modules" : "Your enrolled courses"}</span>
             </div>
 
             ${visibleCourses.map((course, courseIndex) => {
@@ -3259,6 +3264,40 @@ function adminSupportSessionsPage() {
         backendSupport = supportRequests;
         adminPendingSubmissions = pendingSubmissions;
 
+        const grantableResult = await apiJson("/api/admin/modules").catch(() => []);
+        adminGrantableModules = (Array.isArray(grantableResult) ? grantableResult : [])
+          .map(module => ({
+            id: module.moduleId ?? module.id,
+            name: module.moduleName ?? module.name,
+            moduleOrder: module.moduleOrder
+          }))
+          .sort((a, b) => Number(a.moduleOrder || 0) - Number(b.moduleOrder || 0));
+
+        const [studentGrantGroups, instructorGrantGroups] = await Promise.all([
+          Promise.all(students.map(async student => {
+            try {
+              return [student.id, await apiJson(`/api/admin/students/${student.id}/modules`)];
+            } catch {
+              return [student.id, []];
+            }
+          })),
+          Promise.all(instructors.map(async instructor => {
+            try {
+              return [instructor.id, await apiJson(`/api/admin/instructors/${instructor.id}/modules`)];
+            } catch {
+              return [instructor.id, []];
+            }
+          }))
+        ]);
+        adminStudentModuleGrants = Object.fromEntries(studentGrantGroups.map(([id, modules]) => [
+          id,
+          (Array.isArray(modules) ? modules : []).map(module => Number(module.moduleId ?? module.id))
+        ]));
+        adminInstructorModuleGrants = Object.fromEntries(instructorGrantGroups.map(([id, modules]) => [
+          id,
+          (Array.isArray(modules) ? modules : []).map(module => Number(module.moduleId ?? module.id))
+        ]));
+
         const [summary, progressResult, classSessions, supportSessions] =
           await Promise.all([
             apiJson("/api/admin/dashboard/summary").catch(() => null),
@@ -3350,16 +3389,12 @@ try {
         const assignments = await apiJson("/api/instructors/me/courses");
         instructorCourses = Array.isArray(assignments) ? assignments : [];
 
-        const moduleResults = await Promise.all(instructorCourses.map(async assignment => {
-          try {
-            const rows = await apiJson("/api/modules/course/" + assignment.courseId);
-            return Array.isArray(rows) ? rows : [];
-          } catch (error) {
-            instructorLoadError ||= error.message;
-            return [];
-          }
-        }));
-        instructorModules = moduleResults.flat();
+        const moduleGrants = await apiJson("/api/instructors/me/modules");
+        instructorModules = (Array.isArray(moduleGrants) ? moduleGrants : []).map(module => ({
+          id: module.moduleId ?? module.id,
+          name: module.moduleName ?? module.name,
+          moduleOrder: module.moduleOrder
+        })).sort((a, b) => Number(a.moduleOrder || 0) - Number(b.moduleOrder || 0));
 
         const lessonResults = await Promise.all(instructorModules.map(async module => {
           try {
@@ -3812,6 +3847,40 @@ function adminInstructorsPage() {
         const selectedStudent = students.some(student =>
           String(student.id) === String(accessStudent)
         ) ? accessStudent : (students[0]?.id ?? "");
+        const moduleStudent = students.some(student =>
+          String(student.id) === String(adminModuleStudentId)
+        ) ? adminModuleStudentId : (students[0]?.id ?? "");
+        const moduleInstructor = adminInstructors.some(instructor =>
+          String(instructor.id) === String(adminModuleInstructorId)
+        ) ? adminModuleInstructorId : (adminInstructors[0]?.id ?? "");
+        const moduleGrantForm = (kind, personId, checkedIds) => {
+          const isStudent = kind === "student";
+          const targetName = isStudent ? "student" : "instructor";
+          const allChecked = adminGrantableModules.length > 0 &&
+            adminGrantableModules.every(module => checkedIds.includes(Number(module.id)));
+          return `
+            <form data-module-access="${kind}" data-person-id="${esc(personId)}">
+              <label class="field">${isStudent ? "Student" : "Instructor"}<select id="admin-module-${targetName}">
+                ${adminOptions(isStudent ? students : adminInstructors, "id", person => isStudent
+                  ? `${person.fullName} · ${person.email}`
+                  : person.email, personId)}
+              </select></label>
+              <label class="access-row"><span><strong>All modules</strong><small>Give access to every current module</small></span>
+                <input type="checkbox" name="allModules" data-module-all ${allChecked ? "checked" : ""}>
+              </label>
+              <div class="quick-grid module-grant-list">
+                ${adminGrantableModules.map(module => `
+                  <label class="access-row"><span><strong>${esc(module.name)}</strong><small>Module ${esc(module.moduleOrder)}</small></span>
+                    <input type="checkbox" name="moduleIds" value="${esc(module.id)}" data-module-choice ${checkedIds.includes(Number(module.id)) ? "checked" : ""}>
+                  </label>
+                `).join("") || '<p class="empty">The backend returned no grantable modules.</p>'}
+              </div>
+              <button class="btn" type="submit" ${adminGrantableModules.length ? "" : "disabled"}>Save ${targetName} module access</button>
+            </form>
+          `;
+        };
+        const studentModuleIds = (adminStudentModuleGrants[moduleStudent] || []).map(Number);
+        const instructorModuleIds = (adminInstructorModuleGrants[moduleInstructor] || []).map(Number);
 
         const accessCards = selectedStudent
           ? lessons.map(lesson => {
@@ -3990,6 +4059,22 @@ ${courses.map(course => `
   </div>
 `).join("") || '<p class="empty">No courses found.</p>'}
           </section>
+
+          ${isAdmin ? `
+            <h2 class="section-heading" id="module-access">Module access</h2>
+            <div class="quick-grid">
+              <section class="panel pad">
+                <h3>Student module access</h3>
+                <p class="muted">Select exactly which syllabus modules this student can see. Saving replaces their current module access.</p>
+                ${students.length ? moduleGrantForm("student", moduleStudent, studentModuleIds) : '<p class="empty">Create a student before assigning modules.</p>'}
+              </section>
+              <section class="panel pad">
+                <h3>Instructor module access</h3>
+                <p class="muted">Grant instructors only the syllabus modules they teach. Saving replaces their current module access.</p>
+                ${adminInstructors.length ? moduleGrantForm("instructor", moduleInstructor, instructorModuleIds) : '<p class="empty">Create an instructor before assigning modules.</p>'}
+              </section>
+            </div>
+          ` : ""}
 
           <h2 class="section-heading" id="admin-curriculum">Build the curriculum</h2>
           <div class="quick-grid">
@@ -4338,6 +4423,31 @@ if (isAdmin && event.target.id === "admin-instructors-batch") {
     accessStudent = event.target.value;
     render();
     return;
+  }
+  if (event.target.id === "admin-module-student" && isAdmin) {
+    adminModuleStudentId = event.target.value;
+    render();
+    return;
+  }
+  if (event.target.id === "admin-module-instructor" && isAdmin) {
+    adminModuleInstructorId = event.target.value;
+    render();
+    return;
+  }
+  const moduleAccessForm = event.target.closest("form[data-module-access]");
+  if (moduleAccessForm && isAdmin) {
+    if (event.target.matches("[data-module-all]")) {
+      moduleAccessForm.querySelectorAll("[data-module-choice]").forEach(input => {
+        input.checked = event.target.checked;
+      });
+      return;
+    }
+    if (event.target.matches("[data-module-choice]")) {
+      const choices = [...moduleAccessForm.querySelectorAll("[data-module-choice]")];
+      const all = moduleAccessForm.querySelector("[data-module-all]");
+      if (all) all.checked = choices.length > 0 && choices.every(input => input.checked);
+      return;
+    }
   }
   if (event.target.id === "access-student") {
     accessStudent = event.target.value;
@@ -4697,6 +4807,28 @@ if (
 
         event.preventDefault();
         const data = new FormData(form);
+
+        if (form.dataset.moduleAccess && isAdmin) {
+          const kind = form.dataset.moduleAccess;
+          const personId = Number(form.dataset.personId);
+          const selectedModuleIds = data.getAll("moduleIds").map(Number);
+          try {
+            await apiJson(`/api/admin/${kind === "student" ? "students" : "instructors"}/${personId}/modules`, {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                allModules: data.has("allModules"),
+                moduleIds: selectedModuleIds
+              })
+            });
+            await loadAdminData();
+            render();
+            toast(`${kind === "student" ? "Student" : "Instructor"} module access saved.`);
+          } catch (error) {
+            toast(`Could not save ${kind} module access: ${error.message}`);
+          }
+          return;
+        }
 
         if (form.hasAttribute("data-account-photo")) {
           const file = data.get("photo");
