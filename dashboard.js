@@ -3939,11 +3939,17 @@ function adminAttendancePage() {
       desktopSidebar.setAttribute("aria-label", "Academy navigation");
 
       desktopSidebar.innerHTML = `
-        <div class="brand sidebar-brand">
-         <img src="./images/logo.png" alt="Codrax Academy Logo" class="dashboard-logo" width="46" height="46"> 
-          <div><b>CODRAX</b><small>ACADEMY</small></div>
-        </div>
-
+       <div class="brand sidebar-brand">
+    <img src="https://codraxacademy.com/images/logo.png"
+         alt="Codrax Academy Logo"
+         class="dashboard-logo"
+         width="46"
+         height="46">
+    <div>
+        <b>CODRAX</b>
+        <small>ACADEMY</small>
+    </div>
+</div>
         <div class="sidebar-caption">WORKSPACE</div>
 
         <button data-page="home">${icon("home")} Home</button>
