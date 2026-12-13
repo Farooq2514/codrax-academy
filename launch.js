@@ -7,7 +7,7 @@
   const status = document.getElementById("formMessage");
   const fallback = document.getElementById("emailFallback");
   const courseSelect = document.getElementById("course");
-  const academyEmail = "codestart9989@gmail.com";
+  const academyEmail = "codraxacademy@gmail.com";
 
   for (const course of window.CODRAX_OFFERINGS || window.CODRAX_COURSES || []) {
     const option = document.createElement("option");

@@ -46,7 +46,7 @@ mentor booking rules and written payment/refund terms before enrolment.
 
 ## Contact
 
-Email: codestart9989@gmail.com  
+Email: codraxacademy@gmail.com  
 Phone: +91 70754 05512
 
 

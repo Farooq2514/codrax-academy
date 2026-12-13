@@ -60,7 +60,7 @@ if (form) {
       'Message: ' + value('message')
     ].join('\n');
 
-    const url = 'mailto:codestart9989@gmail.com'
+    const url = 'mailto:codraxacademy@gmail.com'
       + '?subject=' + encodeURIComponent(intent + ' — ' + course)
       + '&body=' + encodeURIComponent(body);
 
