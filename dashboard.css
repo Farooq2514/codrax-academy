@@ -2422,3 +2422,15 @@ input:focus-visible { outline: 3px solid #77A7F2; outline-offset: 3px; }
 .account-avatar[style*="background-image"] { color: transparent; }
 .account-photo-form { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; margin-bottom: 20px; }
 .account-photo-form .field { flex: 1; min-width: 220px; }
+
+
+/* Admin curriculum and assignment workspace */
+.admin-access-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px; margin: 16px 0; align-items: start; }
+.admin-fold > div.pad { padding: 16px; }
+.admin-fold .admin-fold { margin: 10px 0; }
+.admin-fold .module-chevron { transition: transform .15s ease; }
+.admin-fold:not([open]) > summary .module-chevron { transform: rotate(-90deg); }
+.admin-fold[open] > summary .module-chevron { transform: rotate(0deg); }
+.module-grant-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin: 10px 0; }
+.module-grant-list .access-row { padding: 8px; min-width: 0; }
+@media(max-width: 850px) { .admin-access-grid, .module-grant-list { grid-template-columns: 1fr; } }

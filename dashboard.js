@@ -582,6 +582,12 @@ let backendCurriculumError = null;
 let adminStudents = [];
 let adminCourses = [];
 let adminModules = [];
+let adminReleaseRows = {students: [], batches: []};
+let adminReleaseError = "";
+let adminStudentsBatchId = "";
+let adminStudentFilterSelected = false;
+let adminInstructorFilterSelected = false;
+let adminOpenGroups = new Set();
 let adminGrantableModules = [];
 let adminLessons = [];
 let adminAssignments = [];
@@ -1827,24 +1833,15 @@ function instructorAssignments() {
       <div class="row">
         <h2>${esc(item.title || "Assignment")}</h2>
         <span class="label ${item.released ? "green" : "locked"}">
-          ${item.released ? "Released" : "Draft"}
+          ${item.released || (instructorAssignmentStatuses[item.id] || []).length ? "Released" : "Not released"}
         </span>
       </div>
 
       <p>${esc(item.lessonTitle || "Lesson")}</p>
       <p>${esc(item.instructions || "")}</p>
 
-      ${!item.released && item.adminCreated === true
-        ? `<form data-instructor-release="${esc(item.id)}">
-             <button class="btn" type="submit">Release to students</button>
-           </form>`
-        : !item.released
-          ? `<small class="muted">
-               This older assignment has no recorded creator.
-               Ask an admin to release it or create a new one.
-             </small>`
-          : ""}
-          ${item.released ? `
+      <small class="muted">Assignment releases are managed by the academy administrator.</small>
+          ${(item.released || (instructorAssignmentStatuses[item.id] || []).length) ? `
   <h3>Student submissions</h3>
   ${(instructorAssignmentStatuses[item.id] || []).length
     ? `<div class="assignment-student-list">
@@ -2328,6 +2325,7 @@ function classroomPage() {
 
       function curriculum() {
         if (!staff()) return studentCurriculumPage();
+        if (isAdmin) return adminCurriculumWorkspace();
         const courses = isAdmin
           ? (adminCourses || []).map(course => ({
               id: course.id,
@@ -2821,8 +2819,8 @@ if (isInstructor) {
       <div class="actions">
         <button class="btn" data-page="adminStudents">Students</button>
         <button class="btn light" data-page="adminInstructors">Instructors</button>
-        <button class="btn light" data-manage-section="admin-batches">Batches</button>
-        <button class="btn light" data-manage-section="admin-curriculum">Curriculum</button>
+        <button class="btn light" data-page="adminBatches">Batches</button>
+        <button class="btn light" data-page="curriculum">Curriculum</button>
       </div>
     </section>
   `;
@@ -3003,6 +3001,7 @@ function adminStudentDetail() {
       </form>
     </section>
 
+    <section class="panel pad"><h2>Permitted modules</h2>${moduleAccessEditor("student",learner.studentId)}</section><section class="panel pad"><h2>Lesson resources</h2>${mainCurriculumModules().filter(m=>(adminStudentModuleGrants[learner.studentId]||[]).includes(Number(m.id))).map(m=>fold("student-resource-"+learner.studentId+"-"+m.id,`<strong>${esc(m.name)}</strong>`,moduleLessons(m).map(l=>{const access=(adminAccessByStudent[learner.studentId]||[]).find(a=>Number(a.lessonId)===Number(l.id));return `<form class="access-row" data-admin-access="true" data-student-id="${esc(learner.studentId)}" data-lesson-id="${esc(l.id)}"><strong>${esc(l.title)}</strong><label><input type="checkbox" name="liveAllowed" ${access?.liveAllowed?"checked":""}>Live class</label><label><input type="checkbox" name="recordingAllowed" ${access?.recordingAllowed?"checked":""}>Recording</label><button class="btn light">Save</button></form>`;}).join(""))).join("")||'<p class="empty">No accessible modules yet.</p>'}</section>
     <section class="panel pad">
       <h2>Enrolled courses</h2>
       ${courses.map(course => `
@@ -3012,6 +3011,7 @@ function adminStudentDetail() {
             <span class="label">${esc(course.batchName || "Batch not assigned")}</span>
           </div>
           <small>${esc(course.courseCode || "")}</small>
+          <form data-detail-batch="${esc(course.enrollmentId)}" class="form-grid"><label class="field">Batch<select name="batchId" required><option value="">Select batch</option>${adminOptions(adminBatches.filter(b=>Number(b.courseId)===Number(course.courseId)),"id",b=>b.name,course.batchId)}</select></label><button class="btn light">Assign batch</button></form>
           <button class="btn gray" type="button" data-remove-enrollment="${esc(learner.studentId)}" data-course-id="${esc(course.courseId)}">Remove enrollment</button>
         </div>
       `).join("") || '<p class="empty">No course enrollments found.</p>'}
@@ -3151,37 +3151,72 @@ function adminClassroom() {
   `;
 }
 
-function adminAssignmentsPage() {
-  const lessonSelect = adminOptions(adminLessons, "id", lesson => `${lesson.moduleName || "Module"} · ${lesson.title}`);
-  return `
-    <div class="workspace-title"><div><h1>Assignment management</h1><p>Create multiple assignments for one lesson, then release them together.</p></div><button class="btn light" data-admin-refresh>Refresh</button></div>
-    <div class="quick-grid">
-      <section class="panel pad">
-        <h2>Create assignments for a lesson</h2>
-        <form data-admin-action="bulk-assignment">
-          <label class="field">Lesson<select name="lessonId" required>${lessonSelect}</select></label>
-          <label class="field">Number of assignments<input id="bulk-assignment-count" name="assignmentCount" type="number" min="1" max="50" value="1" required></label>
-          <div class="bulk-assignment-fields" id="bulk-assignment-fields"></div>
-          <button class="btn" type="submit">Create all assignments</button>
-        </form>
-      </section>
-      <section class="panel pad">
-        <h2>Release all assignments</h2>
-        <form data-admin-action="release-all">
-          <label class="field">Lesson<select name="lessonId" required>${lessonSelect}</select></label>
-          <label><input type="checkbox" name="released" checked> Release assignments to students</label>
-          <p class="muted" style="font-size:11px;margin-top:12px">Clear the checkbox to lock all assignments for this lesson.</p>
-          <button class="btn" type="submit">Save release status</button>
-        </form>
-      </section>
-    </div>
-    <h2 class="section-heading">Assignments by lesson</h2>
-    ${adminLessons.map(lesson => {
-      const list = adminAssignments.filter(item => Number(item.lessonId) === Number(lesson.id));
-      return `<section class="panel pad admin-subsection"><div class="row"><h3>${esc(lesson.title)}</h3><span class="label">${list.length} assignments</span></div>${list.map(item => `<p class="row"><span><strong>${esc(item.title)}</strong> · ${esc(item.points ?? 10)} points · ${esc(item.released ? "Released" : "Locked")}</span><span><span class="schedule-status ${item.released ? "completed" : "locked"}">${item.released ? "Released" : "Locked"}</span> <button type="button" class="btn gray" data-delete-assignment="${esc(item.id)}">Delete</button></span></p>`).join("") || '<p class="empty">No assignments yet.</p>'}</section>`;
-    }).join("") || '<p class="empty">Create a lesson first.</p>'}
-  `;
+function mainCurriculumCourse() { return adminCourses.find(c => c.code === "CODRAX_CURRICULUM"); }
+function mainCurriculumModules() {
+  const course = mainCurriculumCourse();
+  return adminModules.filter(m => course && Number(m.courseId) === Number(course.id)).sort((a,b) => a.moduleOrder-b.moduleOrder);
 }
+function moduleLessons(module) {
+  return adminLessons.filter(l => Number(l.courseModuleId) === Number(module.id)).sort((a,b) => a.lessonOrder-b.lessonOrder);
+}
+function fold(key, heading, body) {
+  return `<details class="curriculum-module admin-fold" data-fold-key="${esc(key)}" ${adminOpenGroups.has(key) ? "open" : ""}><summary><span class="module-description">${heading}</span><span class="module-chevron">${icon("down")}</span></summary><div class="pad">${body}</div></details>`;
+}
+function moduleAccessEditor(kind, id, selectable = false) {
+  const people = kind === "student" ? adminStudents : adminInstructors;
+  const grants = kind === "student" ? adminStudentModuleGrants : adminInstructorModuleGrants;
+  const selected = people.some(p=>String(p.id)===String(id)) ? id : people[0]?.id;
+  if (!selected) return '<p class="empty">Create an account first.</p>';
+  const grantUnavailable = !Array.isArray(grants[selected]);
+  const ids = grants[selected] || [];
+  return `<form data-module-access="${kind}" data-person-id="${esc(selected)}">
+    ${selectable ? `<label class="field">Account<select id="admin-module-${kind}">${adminOptions(people,"id",p=>p.fullName ? p.fullName+" · "+p.email : p.email,selected)}</select></label>` : ""}
+    <label class="access-row"><strong>All modules</strong><input type="checkbox" name="allModules" data-module-all ${adminGrantableModules.length && adminGrantableModules.every(m=>ids.includes(Number(m.id)))?"checked":""}></label>
+    <div class="module-grant-list">${adminGrantableModules.map(m=>`<label class="access-row"><span>${esc(m.moduleOrder)}. ${esc(m.name)}</span><input type="checkbox" name="moduleIds" value="${esc(m.id)}" data-module-choice ${ids.includes(Number(m.id))?"checked":""}></label>`).join("")}</div>
+    <p class="muted">Saving replaces this account’s existing module selection.</p><button class="btn" type="submit" ${adminGrantableModules.length&&!grantUnavailable?"":"disabled"}>Save module access</button>${grantUnavailable?'<p class="empty">Could not load existing module grants. Refresh before editing.</p>':""}</form>`;
+}
+function adminCurriculumWorkspace() {
+  const course = mainCurriculumCourse();
+  const modules = mainCurriculumModules();
+  if (!course) return title("Curriculum","The main curriculum course is missing.");
+  return title("Courses & curriculum","Manage the academy syllabus, lesson resources and access in one place.") + `
+    <div class="admin-access-grid">
+      ${fold("grant-student","<strong>Grant student access</strong>",moduleAccessEditor("student",adminModuleStudentId,true))}
+      ${fold("grant-instructor","<strong>Grant instructor access</strong>",moduleAccessEditor("instructor",adminModuleInstructorId,true))}
+    </div>
+    <section class="panel pad admin-subsection"><h3>Add module</h3><form data-admin-action="module" class="form-grid">
+      <input type="hidden" name="courseId" value="${esc(course.id)}"><label class="field">Module name<input name="name" required maxlength="150"></label><label class="field">Order<input type="number" name="moduleOrder" min="1" value="${Math.max(0,...modules.map(m=>Number(m.moduleOrder)))+1}" required></label><button class="btn">Add module</button></form></section>
+    <h2 class="section-heading">Complete learning sequence</h2>
+    ${modules.map(m=>fold("curriculum-"+m.id,`<strong>${esc(m.moduleOrder)}. ${esc(m.name)}</strong><small>${moduleLessons(m).length} lessons</small>`,`
+      <form data-curriculum-edit="module" data-id="${esc(m.id)}" class="form-grid"><label class="field">Module name<input name="name" required value="${esc(m.name)}"></label><label class="field">Order<input type="number" name="moduleOrder" required min="1" value="${esc(m.moduleOrder)}"></label><button class="btn light">Save module</button><button type="button" class="btn gray" data-delete-module="${esc(m.id)}">Delete module</button></form>
+      ${moduleLessons(m).map(l=>fold("lesson-"+l.id,`<strong>${esc(l.lessonOrder)}. ${esc(l.title)}</strong>`,`<form class="form-grid" data-curriculum-edit="lesson" data-id="${esc(l.id)}"><label class="field">Title<input name="title" required maxlength="150" value="${esc(l.title)}"></label><label class="field">Order<input type="number" name="lessonOrder" min="1" required value="${esc(l.lessonOrder)}"></label><label class="field">Live URL<input name="liveLink" value="${esc(l.liveLink||"")}"></label><label class="field">Recording URL<input name="recordingLink" value="${esc(l.recordingLink||"")}"></label><button class="btn light">Save lesson</button><button type="button" class="btn gray" data-delete-lesson="${esc(l.id)}">Delete lesson</button></form>`)).join("")}
+      <details class="admin-subsection"><summary>Add lesson</summary><form data-admin-action="lesson" class="form-grid"><input type="hidden" name="courseModuleId" value="${esc(m.id)}"><label class="field">Topic<input name="title" maxlength="150" required></label><label class="field">Order<input name="lessonOrder" type="number" min="1" value="${Math.max(0,...moduleLessons(m).map(l=>Number(l.lessonOrder)))+1}" required></label><label class="field">Schedule<input name="scheduledAt" type="datetime-local"></label><label class="field">Time zone<input name="timeZone" value="Asia/Kolkata"></label><label class="field">Live link<input name="liveLink" type="url"></label><label class="field">Recording link<input name="recordingLink" type="url"></label><button class="btn">Add lesson</button></form></details>`
+    )).join("")}`;
+}
+function adminAssignmentsPage() {
+  const modules = mainCurriculumModules();
+  const releaseForm = (item, kind) => {
+    const recipients = kind === "student" ? adminStudents : adminBatches;
+    const rows = (kind === "student" ? adminReleaseRows.students : adminReleaseRows.batches) || [];
+    const released = rows.filter(r=>Number(r.assignmentId)===Number(item.id)).map(r=>Number(r.targetId));
+    return `<form data-target-release="${kind}" data-assignment-id="${esc(item.id)}" class="form-grid">
+      <label class="field">${kind === "student"?"Individual student":"Batch"}<select name="targetId" required><option value="">Choose recipient</option>${adminOptions(recipients,"id",r=> (r.fullName||r.name||r.email)+" · "+(released.includes(Number(r.id))?"Released":"Not released"))}</select></label>
+      <button class="btn" name="release" value="true" ${adminReleaseError?"disabled":""}>Release</button><button class="btn light" name="release" value="false" ${adminReleaseError?"disabled":""}>Revoke</button>
+      <p class="muted">Released to: ${esc(recipients.filter(r=>released.includes(Number(r.id))).map(r=>r.fullName||r.name||r.email).join(", ")||"None")}</p></form>`;
+  };
+  return title("Assignments","Expand a module, then a lesson. Saved assignments remain available for future batches.") + (adminReleaseError ? `<p class="empty">Release status unavailable: ${esc(adminReleaseError)}</p>` : "") +
+    modules.map(m=>fold("assign-module-"+m.id,`<strong>${esc(m.moduleOrder)}. ${esc(m.name)}</strong>`, moduleLessons(m).map(l=>{
+      const items=adminAssignments.filter(a=>Number(a.lessonId)===Number(l.id));
+      return fold("assign-lesson-"+l.id,`<strong>${esc(l.lessonOrder)}. ${esc(l.title)}</strong><small>${items.length} assignments</small>`,
+        items.map(a=>`<section class="panel pad admin-subsection"><h3>${esc(a.title)}</h3><p>${esc(a.instructions)}</p><p class="muted">${a.released?"Legacy global release active · revoke it below before restricting recipients":"Recipient-specific release"}</p>${a.released?`<form data-admin-action="release"><input type="hidden" name="assignmentId" value="${esc(a.id)}"><button class="btn light">Disable global release</button></form>`:""}${releaseForm(a,"batch")}${releaseForm(a,"student")}<button class="btn gray" data-delete-assignment="${esc(a.id)}">Delete assignment</button></section>`).join("")+
+         `<details class="admin-subsection"><summary>Add assignment</summary><form data-admin-action="assignment"><input type="hidden" name="lessonId" value="${esc(l.id)}"><label class="field">Title<input name="title" maxlength="150" required></label><label class="field">Instructions<textarea name="instructions" required maxlength="10000"></textarea></label><label class="field">Points<input name="points" type="number" min="1" max="100" value="10" required></label><button class="btn">Save assignment</button></form></details>`);
+    }).join("")||'<p class="empty">No lessons yet.</p>')).join("") +
+    `<section class="panel pad admin-subsection"><h2>Submission review</h2>${adminPendingSubmissions.map(submission=>`<details class="admin-subsection"><summary>${esc(submission.studentName)} · ${esc(submission.assignmentTitle)}</summary><pre>${esc(submission.answer)}</pre><form data-admin-review="${esc(submission.id)}"><label class="field">Feedback<textarea name="feedback" required maxlength="2000"></textarea></label><button class="btn" name="decision" value="ACCEPTED">Accept</button><button class="btn light" name="decision" value="NEEDS_CHANGES">Request changes</button></form></details>`).join("")||'<p class="empty">No pending submissions.</p>'}</section>`;
+}
+document.addEventListener("toggle", event => {
+  const key = event.target.dataset?.foldKey;
+  if (key) { if (event.target.open) adminOpenGroups.add(key); else adminOpenGroups.delete(key); }
+}, true);
 
 function adminSupportSessionsPage() {
   const sessions = adminSupportSessions.filter(item =>
@@ -3278,24 +3313,24 @@ function adminSupportSessionsPage() {
             try {
               return [student.id, await apiJson(`/api/admin/students/${student.id}/modules`)];
             } catch {
-              return [student.id, []];
+              return [student.id, null];
             }
           })),
           Promise.all(instructors.map(async instructor => {
             try {
               return [instructor.id, await apiJson(`/api/admin/instructors/${instructor.id}/modules`)];
             } catch {
-              return [instructor.id, []];
+              return [instructor.id, null];
             }
           }))
         ]);
         adminStudentModuleGrants = Object.fromEntries(studentGrantGroups.map(([id, modules]) => [
           id,
-          (Array.isArray(modules) ? modules : []).map(module => Number(module.moduleId ?? module.id))
+          Array.isArray(modules) ? modules.map(module => Number(module.moduleId ?? module.id)) : null
         ]));
         adminInstructorModuleGrants = Object.fromEntries(instructorGrantGroups.map(([id, modules]) => [
           id,
-          (Array.isArray(modules) ? modules : []).map(module => Number(module.moduleId ?? module.id))
+          Array.isArray(modules) ? modules.map(module => Number(module.moduleId ?? module.id)) : null
         ]));
 
         const [summary, progressResult, classSessions, supportSessions] =
@@ -3374,6 +3409,8 @@ adminInstructorDirectoryError = null;
         ]);
 
         adminAssignments = assignmentGroups.flat();
+        try { adminReleaseRows = await apiJson("/api/admin/assignment-releases"); adminReleaseError = ""; }
+        catch (error) { adminReleaseRows = {students: [], batches: []}; adminReleaseError = error.message; }
         adminAttendance = attendanceGroups.flat();
         adminAccessByStudent = Object.fromEntries(accessGroups);
       }
@@ -3419,7 +3456,6 @@ try {
         instructorAssignmentRows = assignmentResults.flat();
 const statusEntries = await Promise.all(
   instructorAssignmentRows
-    .filter(item => item.released)
     .map(async item => {
       try {
         const students = await apiJson(
@@ -3500,18 +3536,15 @@ instructorAssignmentStatuses = Object.fromEntries(statusEntries);
 function adminStudentsPage() {
   if (!isAdmin) return overview();
 
-  const filtered = adminProgressError || !adminStudentsCourseId
-    ? adminStudents
-    : adminStudents.filter(student => adminStudentProgress.some(row =>
-        String(row.studentId) === String(student.id) &&
-        String(row.courseId) === String(adminStudentsCourseId)
-      ));
+  const filtered = adminStudentFilterSelected ? adminStudents.filter(student => (!adminStudentsCourseId && !adminStudentsBatchId) || adminStudentProgress.some(row =>
+    String(row.studentId) === String(student.id) && (!adminStudentsCourseId || String(row.courseId) === String(adminStudentsCourseId)) &&
+    (!adminStudentsBatchId || String(row.batchId) === String(adminStudentsBatchId)))) : [];
 
   return `
     <div class="workspace-title">
       <div>
         <h1>Students</h1>
-        <p>Enrolled courses and learning progress.</p>
+        <p>Enrolled courses and learning progress.</p><details><summary>Add student</summary><form data-admin-action="student"><label class="field">Full name<input name="fullName" required></label><label class="field">Email<input name="email" type="email" required></label><button class="btn">Create student</button></form></details>
       </div>
     </div>
 
@@ -3519,7 +3552,7 @@ function adminStudentsPage() {
       <label class="field">Course
         <select id="admin-students-course"
                 ${adminProgressError ? "disabled" : ""}>
-          <option value="">All courses</option>
+          <option value="choose" ${adminStudentFilterSelected?"":"selected"} disabled>Choose course / all students</option><option value="" ${adminStudentFilterSelected&&!adminStudentsCourseId?"selected":""}>All students</option>
           ${adminOptions(
             adminCourses,
             "id",
@@ -3528,6 +3561,7 @@ function adminStudentsPage() {
           )}
         </select>
       </label>
+      <label class="field">Batch<select id="admin-students-batch"><option value="">All batches</option>${adminOptions(adminBatches.filter(b=>!adminStudentsCourseId||String(b.courseId)===String(adminStudentsCourseId)),"id",b=>b.name,adminStudentsBatchId)}</select></label>
       <span class="label">${filtered.length} students</span>
     </div>
 
@@ -3598,6 +3632,7 @@ function adminStudentsPage() {
                   `).join("")
                 : `<p class="muted">No course enrollment.</p>`}
 
+            <p><strong>Permitted modules:</strong> ${esc(adminGrantableModules.filter(m=>(adminStudentModuleGrants[student.id]||[]).includes(Number(m.id))).map(m=>m.name).join(", ")||"None")}</p>
             <button class="btn light" type="button" data-admin-student="${esc(student.id)}">
               View student dashboard
             </button>
@@ -3609,7 +3644,7 @@ function adminStudentsPage() {
           </article>
         `;
       }).join("") ||
-        `<p class="empty">No students match this course.</p>`}
+        `<p class="empty">${adminStudentFilterSelected?"No students match this selection.":"Choose a course or All students to display the directory."}</p>`}
     </section>
   `;
 }
@@ -3661,7 +3696,7 @@ function adminInstructorsPage() {
     String(batch.courseId) === String(adminInstructorsCourseId)
   );
 
-  const filtered = adminInstructors.filter(instructor => {
+  const filtered = adminInstructorFilterSelected ? adminInstructors.filter(instructor => {
     const courses =
       adminInstructorCoursesById[String(instructor.id)] || [];
 
@@ -3672,25 +3707,25 @@ function adminInstructorsPage() {
     return (
       (!adminInstructorsCourseId || courses.some(row =>
         String(row.courseId) === String(adminInstructorsCourseId)
-      )) &&
+      ) || assignedBatches.some(row=>String(row.courseId)===String(adminInstructorsCourseId))) &&
       (!adminInstructorsBatchId || assignedBatches.some(row =>
         String(row.batchId) === String(adminInstructorsBatchId)
       ))
     );
-  });
+  }) : [];
 
   return `
     <div class="workspace-title">
       <div>
         <h1>Instructors</h1>
-        <p>Course and batch assignments.</p>
+        <p>Course and batch assignments.</p><details><summary>Add instructor</summary><form data-admin-action="instructor"><label class="field">Email<input name="email" type="email" required></label><button class="btn">Create instructor</button></form></details>
       </div>
     </div>
 
     <div class="admin-filters">
       <label class="field">Course
         <select id="admin-instructors-course">
-          <option value="">All courses</option>
+          <option value="choose" ${adminInstructorFilterSelected?"":"selected"} disabled>Choose course / all instructors</option><option value="" ${adminInstructorFilterSelected&&!adminInstructorsCourseId?"selected":""}>All instructors</option>
           ${adminOptions(
             adminCourses,
             "id",
@@ -3762,7 +3797,7 @@ function adminInstructorsPage() {
                       `).join("")
                     : `<p class="muted">None assigned</p>`}
 
-                  <p><strong>Batches:</strong></p>
+                  <p><strong>Teaching modules:</strong> ${esc(adminGrantableModules.filter(m=>(adminInstructorModuleGrants[instructor.id]||[]).includes(Number(m.id))).map(m=>m.name).join(", ")||"None")}</p><p><strong>Batches:</strong></p>
 
                   ${assignedBatches.length
                     ? assignedBatches.map(row => `
@@ -3790,7 +3825,7 @@ function adminInstructorsPage() {
                 </article>
               `;
             }).join("") ||
-              `<p class="empty">No instructors match these filters.</p>`}
+              `<p class="empty">${adminInstructorFilterSelected?"No instructors match these filters.":"Choose a course or All instructors to display the directory."}</p>`}
           </section>
         `}
   `;
@@ -3822,113 +3857,22 @@ function adminInstructorsPage() {
             <article class="admin-metric"><span>Batches assigned</span><strong>${batches.length}</strong></article>
             <article class="admin-metric"><span>Scheduled classes</span><strong>${sessions.length}</strong></article>
           </section>
+          <section class="panel pad"><h2>Teaching modules</h2>${moduleAccessEditor("instructor",instructor.id)}</section>
+          <section class="panel pad"><h2>Assign instructor</h2><form data-detail-instructor-batch="${esc(instructor.id)}" class="form-grid"><label class="field">Batch<select name="batchId" required><option value="">Select batch</option>${adminOptions(adminBatches,"id",b=>b.name+" · "+b.courseName)}</select></label><button class="btn">Assign batch</button></form><form data-detail-instructor-course="${esc(instructor.id)}" class="form-grid"><label class="field">Course<select name="courseId" required><option value="">Select course</option>${adminOptions(adminCourses,"id",c=>c.name)}</select></label><button class="btn light">Assign course</button></form></section>
+          <section class="panel pad"><h2>Scheduled classes</h2>${sessions.map(x=>`<p>${esc(x.lessonTitle||x.title||"Class")} · ${esc(x.batchName||"")} · ${esc(x.startsAt||"")} · ${esc(x.status||"")}</p>`).join("")||'<p class="empty">No classes scheduled.</p>'}</section>
           <section class="panel pad"><h2>Assigned courses</h2>
             ${courses.map(item => `<p>${esc(item.courseName)}</p>`).join("") || '<p class="empty">None assigned.</p>'}
             <h2>Batches</h2>${batches.map(item => `<p>${esc(item.batchName)}</p>`).join("") || '<p class="empty">None assigned.</p>'}
             <div class="actions"><button class="btn light" data-page="adminInstructors">Manage assignments</button>
-              <button class="btn light" data-page="manage">Manage classroom</button></div>
+              <button class="btn light" data-page="adminBatches">Manage batches</button></div>
           </section>`;
       }
 
-      function manage() {
-        if (!staff()) return overview();
-        if (isInstructor) {
-          return title("Instructor workspace", "Your access is limited to courses assigned to your instructor account.") +
-            instructorCourseCards() +
-            `<div class="actions"><button class="btn" data-page="classroom">Upcoming lessons</button><button class="btn light" data-page="curriculum">Courses &amp; curriculum</button><button class="btn light" data-page="assignments">Assignments</button></div>`;
-        }
-
-        const students = adminStudents;
-        const courses = adminCourses;
-        const modules = adminModules;
-        const lessons = adminLessons;
-        const assignments = adminAssignments;
-        const batches = adminBatches;
-        const selectedStudent = students.some(student =>
-          String(student.id) === String(accessStudent)
-        ) ? accessStudent : (students[0]?.id ?? "");
-        const moduleStudent = students.some(student =>
-          String(student.id) === String(adminModuleStudentId)
-        ) ? adminModuleStudentId : (students[0]?.id ?? "");
-        const moduleInstructor = adminInstructors.some(instructor =>
-          String(instructor.id) === String(adminModuleInstructorId)
-        ) ? adminModuleInstructorId : (adminInstructors[0]?.id ?? "");
-        const moduleGrantForm = (kind, personId, checkedIds) => {
-          const isStudent = kind === "student";
-          const targetName = isStudent ? "student" : "instructor";
-          const allChecked = adminGrantableModules.length > 0 &&
-            adminGrantableModules.every(module => checkedIds.includes(Number(module.id)));
-          return `
-            <form data-module-access="${kind}" data-person-id="${esc(personId)}">
-              <label class="field">${isStudent ? "Student" : "Instructor"}<select id="admin-module-${targetName}">
-                ${adminOptions(isStudent ? students : adminInstructors, "id", person => isStudent
-                  ? `${person.fullName} · ${person.email}`
-                  : person.email, personId)}
-              </select></label>
-              <label class="access-row"><span><strong>All modules</strong><small>Give access to every current module</small></span>
-                <input type="checkbox" name="allModules" data-module-all ${allChecked ? "checked" : ""}>
-              </label>
-              <div class="quick-grid module-grant-list">
-                ${adminGrantableModules.map(module => `
-                  <label class="access-row"><span><strong>${esc(module.name)}</strong><small>Module ${esc(module.moduleOrder)}</small></span>
-                    <input type="checkbox" name="moduleIds" value="${esc(module.id)}" data-module-choice ${checkedIds.includes(Number(module.id)) ? "checked" : ""}>
-                  </label>
-                `).join("") || '<p class="empty">The backend returned no grantable modules.</p>'}
-              </div>
-              <button class="btn" type="submit" ${adminGrantableModules.length ? "" : "disabled"}>Save ${targetName} module access</button>
-            </form>
-          `;
-        };
-        const studentModuleIds = (adminStudentModuleGrants[moduleStudent] || []).map(Number);
-        const instructorModuleIds = (adminInstructorModuleGrants[moduleInstructor] || []).map(Number);
-
-        const accessCards = selectedStudent
-          ? lessons.map(lesson => {
-              const current = (adminAccessByStudent[selectedStudent] || []).find(access =>
-                Number(access.lessonId) === Number(lesson.id)
-              );
-              return `
-                <form class="access-row" data-admin-access="true"
-                      data-student-id="${esc(selectedStudent)}"
-                      data-lesson-id="${esc(lesson.id)}">
-                  <strong>${esc(lesson.title)}</strong>
-                  <label><input type="checkbox" name="liveAllowed"
-                    ${current?.liveAllowed ? "checked" : ""}> Live class</label>
-                  <label><input type="checkbox" name="recordingAllowed"
-                    ${current?.recordingAllowed ? "checked" : ""}> Recording</label>
-                  <button class="btn light" type="submit">Save access</button>
-                </form>
-              `;
-            }).join("") || '<p class="empty">Create a lesson before assigning access.</p>'
-          : '<p class="empty">Create a student before assigning lesson access.</p>';
-
-        const reviewCards = adminPendingSubmissions.map(submission => `
-          <article class="problem">
-            <h3>${esc(submission.studentName)} · ${esc(submission.assignmentTitle)}</h3>
-            <pre>${esc(submission.answer)}</pre>
-            <form data-admin-review="${esc(submission.id)}">
-              <label class="field">
-                Reviewer feedback
-                <textarea name="feedback" required maxlength="2000"></textarea>
-              </label>
-              <div class="actions">
-                <button class="btn" name="decision" value="ACCEPTED">Accept</button>
-                <button class="btn gray" name="decision" value="NEEDS_CHANGES">Request changes</button>
-              </div>
-            </form>
-          </article>
-        `).join("") || '<p class="empty">No submissions waiting for review.</p>';
-
-        return title(
-          "Manage classroom",
-          "Create academy records, manage student access and review student work."
-        ) + `
-          <div class="actions">
-            <button class="btn light" type="button" data-admin-refresh>Refresh admin data</button>
-          </div>
-
-          ${isAdmin ? `
-            <h2 class="section-heading" id="admin-batches">Batch and instructor assignments</h2>
+function adminBatchesPage() {
+  if (!isAdmin) return overview();
+  const courses = adminCourses;
+  const batches = adminBatches;
+  return title("Batches","Create batches, assign instructors and manage student enrolments.") + `<h2 class="section-heading" id="admin-batches">Batch and instructor assignments</h2>
             <div class="quick-grid">
               <section class="panel pad">
                 <h3>Create a course batch</h3>
@@ -3955,18 +3899,7 @@ function adminInstructorsPage() {
                 <h3>Existing batches</h3>
                 ${batches.map(batch => `<div class="access-row"><div><strong>${esc(batch.name)}</strong><small>${esc(batch.courseName || "Course")}</small></div><button class="btn gray" type="button" data-delete-batch="${esc(batch.id)}">Delete batch</button></div>`).join("") || '<p class="empty">No batches yet.</p>'}
               </section>
-              <section class="panel pad">
-                <h3>Create instructor account</h3>
-               <form data-admin-action="instructor">
-  <label class="field">
-    Email
-    <input name="email" type="email" required maxlength="150">
-  </label>
-  <button class="btn" type="submit">
-    Create instructor and email setup link
-  </button>
-</form>
-              </section>
+              
             </div>
 
             <section class="panel pad admin-subsection">
@@ -3984,199 +3917,21 @@ function adminInstructorsPage() {
                 </table>
               </div>
             </section>
-          ` : ""}
+`;
+}
+function adminAttendancePage() {
+  if (!isAdmin) return overview();
+  return title("Attendance","Record student attendance by lesson.") + `<section class="panel pad"><form data-admin-action="attendance" class="form-grid"><label class="field">Lesson<select name="lessonId" required>${adminOptions(mainCurriculumModules().flatMap(moduleLessons),"id",l=>l.moduleName+" · "+l.title)}</select></label><label class="field">Student<select name="studentId" required>${adminOptions(adminStudents,"id",s=>s.fullName)}</select></label><label class="field">Status<select name="status"><option>PRESENT</option><option>ABSENT</option></select></label><button class="btn">Save attendance</button></form></section>`;
+}
+      function manage() {
+        if (!staff()) return overview();
+        if (isInstructor) {
+          return title("Instructor workspace", "Your access is limited to courses assigned to your instructor account.") +
+            instructorCourseCards() +
+            `<div class="actions"><button class="btn" data-page="classroom">Upcoming lessons</button><button class="btn light" data-page="curriculum">Courses &amp; curriculum</button><button class="btn light" data-page="assignments">Assignments</button></div>`;
+        }
 
-          <h2 class="section-heading">Students and courses</h2>
-          ${isAdmin ? `
-            <div class="quick-grid">
-              <section class="panel pad">
-                <h3>Create student account</h3>
-                <form data-admin-action="student">
-  <label class="field">
-    Full name
-    <input name="fullName" required maxlength="100">
-  </label>
-  <label class="field">
-    Email
-    <input name="email" type="email" required maxlength="150">
-  </label>
-  <button class="btn" type="submit">
-    Create student and email setup link
-  </button>
-</form>
-              </section>
-              <section class="panel pad">
-                <h3>Create course</h3>
-                <form data-admin-action="course">
-                  <label class="field">Course name<input name="name" required maxlength="150"></label>
-                  <label class="field">Course code<input name="code" required maxlength="50"></label>
-                  <button class="btn" type="submit">Create course</button>
-                </form>
-              </section>
-            </div>
-          ` : ""}
-
-          <section class="panel pad">
-            ${isAdmin ? `
-              <h3>Enroll a student</h3>
-              <form data-admin-action="enrollment" class="form-grid">
-                <label class="field">Student<select name="studentId" required>
-                  ${adminOptions(students, "id", student => `${student.fullName} · ${student.email}`)}
-                </select></label>
-                <label class="field">Course<select name="courseId" required>
-                  ${adminOptions(courses, "id", course => course.name)}
-                </select></label>
-                <button class="btn" type="submit">Enroll student</button>
-              </form>
-            ` : ""}
-          
-           <h4>Students in the academy</h4>
-${students.map(student => `
-  <div class="access-row">
-    <div>
-      <strong>${esc(student.fullName)}</strong>
-      <small>${esc(student.email)}</small>
-    </div>
-    ${isAdmin ? `
-      <button class="btn light" type="button" data-admin-student="${esc(student.id)}">View learner details</button>
-    ` : ""}
-  </div>
-`).join("") || '<p class="empty">No students found.</p>'}
-
-<h4>Courses</h4>
-${courses.map(course => `
-  <div class="access-row">
-    <div>
-      <strong>${esc(course.name)}</strong>
-      <small>${esc(course.code)}</small>
-    </div>
-    ${isAdmin ? `
-      <button class="btn gray" type="button"
-              data-delete-course="${esc(course.id)}">
-        Delete course
-      </button>
-    ` : ""}
-  </div>
-`).join("") || '<p class="empty">No courses found.</p>'}
-          </section>
-
-          ${isAdmin ? `
-            <h2 class="section-heading" id="module-access">Module access</h2>
-            <div class="quick-grid">
-              <section class="panel pad">
-                <h3>Student module access</h3>
-                <p class="muted">Select exactly which syllabus modules this student can see. Saving replaces their current module access.</p>
-                ${students.length ? moduleGrantForm("student", moduleStudent, studentModuleIds) : '<p class="empty">Create a student before assigning modules.</p>'}
-              </section>
-              <section class="panel pad">
-                <h3>Instructor module access</h3>
-                <p class="muted">Grant instructors only the syllabus modules they teach. Saving replaces their current module access.</p>
-                ${adminInstructors.length ? moduleGrantForm("instructor", moduleInstructor, instructorModuleIds) : '<p class="empty">Create an instructor before assigning modules.</p>'}
-              </section>
-            </div>
-          ` : ""}
-
-          <h2 class="section-heading" id="admin-curriculum">Build the curriculum</h2>
-          <div class="quick-grid">
-            <section class="panel pad">
-              <h3>Add module</h3>
-              <form data-admin-action="module">
-                <label class="field">Course<select name="courseId" required>
-                  ${adminOptions(courses, "id", course => course.name)}
-                </select></label>
-                <label class="field">Module name<input name="name" required maxlength="150"></label>
-                <label class="field">Order<input name="moduleOrder" type="number" min="1" required></label>
-                <button class="btn" type="submit">Add module</button>
-              </form>
-            </section>
-            <section class="panel pad">
-              <h3 id="admin-lessons">Add lesson</h3>
-              <form data-admin-action="lesson">
-                <label class="field">Module<select name="courseModuleId" required>
-                  ${adminOptions(modules, "id", module => `${module.courseName} · ${module.name}`)}
-                </select></label>
-                <label class="field">Lesson title<input name="title" required maxlength="180"></label>
-                <label class="field">Order<input name="lessonOrder" type="number" min="1" required></label>
-                <label class="field">Class date and time<input name="scheduledAt" type="datetime-local" required></label>
-                <label class="field">Time zone<input name="timeZone" value="Asia/Kolkata" required maxlength="80"></label>
-                <label class="field">Live link<input name="liveLink" type="url" placeholder="https://"></label>
-                <label class="field">Recording link<input name="recordingLink" type="url" placeholder="https://"></label>
-                <button class="btn" type="submit">Add lesson</button>
-              </form>
-            </section>
-          </div>
-
-          ${isAdmin ? `<section class="panel pad" id="admin-lesson-links">
-            <h2>Update lesson links</h2>
-            <form data-admin-action="lesson-links" class="form-grid">
-              <label class="field">Lesson<select name="lessonId" required>
-                ${adminOptions(lessons, "id", lesson => `${lesson.moduleName} · ${lesson.title}`)}
-              </select></label>
-              <label class="field">Live meeting URL<input name="liveLink" type="url" placeholder="https://" maxlength="2048"></label>
-              <label class="field">Recording URL<input name="recordingLink" type="url" placeholder="https://" maxlength="2048"></label>
-              <small class="muted">Saving replaces both links; empty fields clear them.</small>
-              <button class="btn" type="submit">Save lesson links</button>
-            </form>
-          </section>` : ""}
-          ${isAdmin ? `<section class="panel pad admin-subsection">
-            <h2>Manage modules and lessons</h2>
-            ${modules.map(module => `<div class="access-row"><div><strong>${esc(module.courseName)} · ${esc(module.name)}</strong></div><button type="button" class="btn gray" data-delete-module="${esc(module.id)}">Delete module</button></div>`).join("") || '<p class="empty">No modules yet.</p>'}
-            ${lessons.map(lesson => `<div class="access-row"><div><strong>${esc(lesson.moduleName)} · ${esc(lesson.title)}</strong></div><button type="button" class="btn gray" data-delete-lesson="${esc(lesson.id)}">Delete lesson</button></div>`).join("") || '<p class="empty">No lessons yet.</p>'}
-          </section>` : ""}
-          <h2 class="section-heading">Assignments</h2>
-          <div class="quick-grid">
-            <section class="panel pad">
-              <h3>Create assignment</h3>
-              <form data-admin-action="assignment">
-                <label class="field">Lesson<select name="lessonId" required>
-                  ${adminOptions(lessons, "id", lesson => `${lesson.moduleName} · ${lesson.title}`)}
-                </select></label>
-                <label class="field">Title<input name="title" required maxlength="180"></label>
-                <label class="field">Instructions<textarea name="instructions" required maxlength="10000"></textarea></label>
-                <label class="field">Points (difficulty)<input name="points" type="number" min="1" max="100" value="10" required></label>
-                <button class="btn" type="submit">Create assignment</button>
-              </form>
-            </section>
-            <section class="panel pad">
-              <h3>Release an assignment</h3>
-              <form data-admin-action="release">
-                <label class="field">Assignment<select name="assignmentId" required>
-                  ${adminOptions(assignments, "id", assignment => `${assignment.lessonTitle} · ${assignment.title}`)}
-                </select></label>
-                <label><input type="checkbox" name="released"> Released to students</label>
-                <button class="btn" type="submit">Save release status</button>
-              </form>
-            </section>
-          </div>
-
-          <h2 class="section-heading">Student access and attendance</h2>
-          <section class="panel pad">
-            <h3>Lesson access</h3>
-            <label class="field">Student<select id="admin-access-student">
-              ${adminOptions(students, "id", student => `${student.fullName} · ${student.email}`, selectedStudent)}
-            </select></label>
-            <div class="stack">${accessCards}</div>
-          </section>
-          <section class="panel pad">
-            <h3>Mark attendance</h3>
-            <form data-admin-action="attendance" class="form-grid">
-              <label class="field">Lesson<select name="lessonId" required>
-                ${adminOptions(lessons, "id", lesson => `${lesson.moduleName} · ${lesson.title}`)}
-              </select></label>
-              <label class="field">Student<select name="studentId" required>
-                ${adminOptions(students, "id", student => `${student.fullName} · ${student.email}`)}
-              </select></label>
-              <label class="field">Status<select name="status" required>
-                <option value="PRESENT">Present</option>
-                <option value="ABSENT">Absent</option>
-              </select></label>
-              <button class="btn" type="submit">Save attendance</button>
-            </form>
-          </section>
-
-          <h2 class="section-heading">Submission review</h2>
-          <section class="panel pad">${reviewCards}</section>
-        `;
+        return adminBatchesPage();
       }
 
       const desktopSidebar = document.createElement("aside");
@@ -4199,9 +3954,9 @@ ${courses.map(course => `
   <div class="sidebar-caption">ACADEMY DIRECTORY</div>
   <button data-page="adminStudents">${icon("user")} Students</button>
   <button data-page="adminInstructors">${icon("book")} Instructors</button>
-  <button data-manage-section="admin-batches">${icon("calendar")} Batches</button>
-  <button data-manage-section="admin-curriculum">${icon("book")} Build curriculum</button>
-  <button data-manage-section="admin-lessons">${icon("play")} Add lesson</button>
+  <button data-page="adminBatches">${icon("calendar")} Batches</button>
+  <button data-page="adminAttendance">${icon("check")} Attendance</button>
+
 ` : ""}
         <button data-page="progress" data-student-hide-progress>${icon("chart")} My performance</button>
 
@@ -4226,7 +3981,7 @@ ${courses.map(course => `
       function render() {
         if (
   isAdmin &&
-  page === "adminInstructors" &&
+  (page === "adminInstructors" || page === "instructorPreview") &&
   !adminInstructorDirectoryLoaded &&
   !adminInstructorDirectoryLoading
 ) {
@@ -4237,10 +3992,10 @@ document.querySelectorAll("[data-admin-only]").forEach(element => {
   element.hidden = !isAdmin;
 });
         document.querySelectorAll("[data-staff]").forEach(button => {
-          button.hidden = !staff();
+          button.hidden = !staff() || (isAdmin && button.dataset.page === "manage");
         });
         document.querySelectorAll("[data-student-hide-progress]").forEach(button => {
-          button.hidden = !isStudent;
+          button.hidden = !isStudent && !isAdmin;
         });
 
         const attendanceStreak = backendProgress?.attendanceStreak;
@@ -4263,9 +4018,11 @@ document.querySelectorAll("[data-admin-only]").forEach(element => {
           progress,
           support,
           account,
-          manage,
+          manage: isAdmin ? adminBatchesPage : manage,
           studentDetail: adminStudentDetail,
           adminStudents: adminStudentsPage,
+          adminBatches: adminBatchesPage,
+          adminAttendance: adminAttendancePage,
           adminInstructors: adminInstructorsPage,
           instructorPreview: adminInstructorPreview,
         };
@@ -4355,12 +4112,16 @@ document.addEventListener("change", event => {
     return;
   }
   if (isAdmin && event.target.id === "admin-students-course") {
+  adminStudentFilterSelected = true;
   adminStudentsCourseId = event.target.value;
+  adminStudentsBatchId = "";
   render();
   return;
 }
 
+if (isAdmin && event.target.id === "admin-students-batch") { adminStudentFilterSelected=true; adminStudentsBatchId=event.target.value; render(); return; }
 if (isAdmin && event.target.id === "admin-instructors-course") {
+  adminInstructorFilterSelected = true;
   adminInstructorsCourseId = event.target.value;
   adminInstructorsBatchId = "";
   render();
@@ -4368,6 +4129,7 @@ if (isAdmin && event.target.id === "admin-instructors-course") {
 }
 
 if (isAdmin && event.target.id === "admin-instructors-batch") {
+  adminInstructorFilterSelected = true;
   adminInstructorsBatchId = event.target.value;
   render();
   return;
@@ -4808,6 +4570,31 @@ if (
         event.preventDefault();
         const data = new FormData(form);
 
+        if (isAdmin && (form.dataset.detailBatch || form.dataset.detailInstructorBatch || form.dataset.detailInstructorCourse)) {
+          try {
+            if (form.dataset.detailBatch) {
+              await apiJson("/api/enrollments/"+Number(form.dataset.detailBatch)+"/batch",{method:"PUT",body:JSON.stringify({batchId:Number(data.get("batchId"))})});
+              await loadAdminData();
+              adminLearnerDashboard=await apiJson("/api/admin/students/"+adminLearnerDashboard.studentId+"/dashboard");
+            } else {
+              if (form.dataset.detailInstructorBatch) await apiJson("/api/batches/"+Number(data.get("batchId"))+"/instructors",{method:"POST",body:JSON.stringify({instructorId:Number(form.dataset.detailInstructorBatch)})});
+              else await apiJson("/api/instructors/"+Number(form.dataset.detailInstructorCourse)+"/courses/"+Number(data.get("courseId")),{method:"PUT"});
+              await loadAdminData(); await loadAdminInstructorDirectory();
+            }
+            render(); toast("Assignment saved.");
+          } catch(error) { toast(error.message); } return;
+        }
+        if (form.dataset.targetRelease && isAdmin) {
+          try {
+            await apiJson("/api/admin/assignment-releases/"+Number(form.dataset.assignmentId), {method:"PUT",body:JSON.stringify({type:form.dataset.targetRelease,targetId:Number(data.get("targetId")),released:event.submitter?.value==="true"})});
+            adminReleaseRows=await apiJson("/api/admin/assignment-releases"); render(); toast("Assignment release saved.");
+          } catch(error) { toast(error.message); } return;
+        }
+        if (form.dataset.curriculumEdit && isAdmin) {
+          const module = form.dataset.curriculumEdit==="module";
+          const body = module ? {name:String(data.get("name")),moduleOrder:Number(data.get("moduleOrder"))} : {title:String(data.get("title")),lessonOrder:Number(data.get("lessonOrder")),liveLink:String(data.get("liveLink")||""),recordingLink:String(data.get("recordingLink")||"")};
+          try { await apiJson("/api/"+(module?"modules":"lessons")+"/"+Number(form.dataset.id),{method:"PUT",body:JSON.stringify(body)}); await loadAdminData();render();toast("Saved."); } catch(error){toast(error.message);} return;
+        }
         if (form.dataset.moduleAccess && isAdmin) {
           const kind = form.dataset.moduleAccess;
           const personId = Number(form.dataset.personId);
@@ -4823,6 +4610,7 @@ if (
             });
             await loadAdminData();
             render();
+            if (kind === "student" && page === "studentDetail") { adminLearnerDashboard = await apiJson("/api/admin/students/"+personId+"/dashboard"); render(); }
             toast(`${kind === "student" ? "Student" : "Instructor"} module access saved.`);
           } catch (error) {
             toast(`Could not save ${kind} module access: ${error.message}`);
@@ -5133,8 +4921,8 @@ if (form.dataset.instructorRelease && isInstructor) {
                   courseModuleId: Number(data.get("courseModuleId")),
                   title: String(data.get("title") || "").trim(),
                   lessonOrder: Number(data.get("lessonOrder")),
-                  scheduledAt: String(data.get("scheduledAt") || "").trim(),
-                  timeZone: String(data.get("timeZone") || "Asia/Kolkata").trim(),
+                  scheduledAt: String(data.get("scheduledAt") || "").trim() || null,
+                  timeZone: data.get("scheduledAt") ? String(data.get("timeZone") || "Asia/Kolkata").trim() : null,
                   liveLink: String(data.get("liveLink") || "").trim(),
                   recordingLink: String(data.get("recordingLink") || "").trim()
                 })
