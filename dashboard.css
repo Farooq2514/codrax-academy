@@ -2419,6 +2419,8 @@ input:focus-visible { outline: 3px solid #77A7F2; outline-offset: 3px; }
   box-shadow: 0 5px 16px rgba(20, 43, 76, .16);
 }
 /* Official Codrax Academy dashboard logo */
+/* Official Codrax Academy Logo */
+
 .dashboard-logo {
     width: 46px;
     height: 46px;
