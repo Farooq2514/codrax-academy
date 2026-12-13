@@ -100,9 +100,23 @@ async function apiJson(path, options = {}) {
   return data;
 }
 
+function askMaskedPassword(title, label, minimum = 1) {
+  return new Promise(resolve => {
+    const dialog = document.createElement("dialog");
+    dialog.className = "account-password-dialog";
+    dialog.innerHTML = `<form><h2>${esc(title)}</h2><label class="field">${esc(label)}<input type="password" required minlength="${minimum}" maxlength="72" autocomplete="off"></label><div class="row"><button class="btn" type="submit">Continue</button><button class="btn light" type="button" data-cancel-password>Cancel</button></div></form>`;
+    const input = dialog.querySelector("input");
+    let result = null;
+    dialog.querySelector("form").addEventListener("submit", e => { e.preventDefault(); result=input.value; dialog.close(); });
+    dialog.querySelector("[data-cancel-password]").addEventListener("click", ()=>dialog.close());
+    dialog.addEventListener("close",()=>{input.value="";dialog.remove();resolve(result);},{once:true});
+    document.body.append(dialog);
+    dialog.showModal(); input.focus();
+  });
+}
 async function deleteWithAdminConfirmation(path, message) {
   if (!window.confirm(message)) return false;
-  const password = window.prompt("Confirm with your admin password to delete:");
+  const password = await askMaskedPassword("Confirm deletion","Your admin password");
   if (password === null || password === "") return false;
   const proof = await apiJson("/api/admin/confirm-deletion", {
     method: "POST",
@@ -500,6 +514,12 @@ function lessonScheduleText(lesson) {
       let profile = isAdmin ? "admin" : isInstructor ? "instructor" : "umar";
 
 let backendProgress = null;
+let backendStreaks = null;
+let adminStudentEnrollments = {};
+let adminEnrollmentDirectoryError = null;
+let adminStudentStreaks = {};
+let adminReviewHistory = [];
+let adminReviewHistoryError = null;
 let signedInAccount = null;
 const photoCache = new Map();
 const photoLoading = new Set();
@@ -585,7 +605,7 @@ let adminModules = [];
 let adminReleaseRows = {students: [], batches: []};
 let adminReleaseError = "";
 let adminStudentsBatchId = "";
-let adminStudentFilterSelected = false;
+let adminStudentFilterSelected = true;
 let adminInstructorFilterSelected = false;
 let adminOpenGroups = new Set();
 let adminGrantableModules = [];
@@ -882,59 +902,45 @@ function canAccessResource(studentId, lessonId, resource) {
         ).join("") || '<p class="empty">No assignments published yet.</p>';
       }
 
+      function questionDetails(a) {
+        const part = (label,value) => value ? `<section class="question-part"><h4>${label}</h4><pre>${esc(value)}</pre></section>` : "";
+        return `<div class="question-meta"><span class="label">${esc(a.questionType || "THEORY")}</span><span class="label">${esc(a.difficulty || "EASY")}</span><span class="label">${esc(a.points ?? 10)} marks</span><span class="label">${a.evaluationMode === "AUTOMATIC" ? "Instant evaluation" : "Instructor evaluation"}</span></div>
+          ${part("Problem statement",a.instructions)}${part("Constraints",a.constraintsText)}${part("Input format",a.inputFormat)}${part("Output format",a.outputFormat)}
+          ${[1,2].map(i => a["exampleInput"+i] || a["exampleOutput"+i] ? `<section class="question-example"><h4>Example ${i}</h4><div class="question-example-grid">${part("Input",a["exampleInput"+i])}${part("Output",a["exampleOutput"+i])}</div>${part("Explanation",a["exampleExplanation"+i])}</section>` : "").join("")}
+          ${a.hint ? `<details class="question-hint"><summary>View hint</summary><p>${esc(a.hint)}</p></details>` : ""}
+          ${a.questionType === "MCQ" && staff() ? part("Answer options",a.mcqOptions) + (isAdmin && a.correctOption != null ? part("Correct option",String(a.correctOption)) : "") : ""}`;
+      }
       function backendAssignmentRows(list = backendAssignments) {
-        return list.map(assignment => {
-          const submission = backendSubmissions.find(item =>
-            Number(item.assignmentId) === Number(assignment.id)
-          );
-          const status = String(submission?.status || "NOT_SUBMITTED").toUpperCase();
-          const accepted = status === "ACCEPTED";
-          const locked = !assignment.released;
-          const labels = {
-            ACCEPTED: "Accepted",
-            SUBMITTED: "Under review",
-            NEEDS_CHANGES: "Changes requested",
-            NOT_SUBMITTED: "Not submitted"
-          };
-          const statusLabel = locked ? "Locked" : (labels[status] || status);
-          const statusClass = locked ? "locked" : accepted ? "completed" : "pending";
-
-          return `
-            <details class="assignment-row">
-              <summary>
-                <span>
-                  <strong>${esc(assignment.title)}</strong>
-                  <small>${esc(assignment.lessonTitle)} · ${esc(assignment.points ?? 10)} points on acceptance</small>
-                </span>
-                <span class="schedule-status ${statusClass}">${esc(statusLabel)}</span>
-                <span class="chevron">${icon("down")}</span>
-              </summary>
-              <div class="answer-body">
-                <p>${esc(assignment.instructions)}</p>
-                ${locked
-                  ? '<p class="empty">Your instructor has not released this assignment yet.</p>'
-                  : `
-                    <form data-backend-assignment="${esc(assignment.id)}">
-                      <label class="field">
-                        Your answer
-                        <textarea class="code-editor" name="answer" maxlength="12000" required
-                          ${accepted ? "disabled" : ""}>${esc(submission?.answer || "")}</textarea>
-                      </label>
-                      <small class="muted">Write your solution here and submit it for review. Code execution is not available yet.</small>
-                      <button class="btn" ${accepted ? "disabled" : ""}>
-                        ${accepted ? "Accepted" : submission ? "Update submission" : "Submit for review"}
-                      </button>
-                    </form>
-                    ${submission?.feedback
-                      ? `<div class="feedback"><strong>Reviewer feedback</strong><br>${esc(submission.feedback)}</div>`
-                      : ""}
-                  `}
-              </div>
-            </details>
-          `;
+        return list.map(a => {
+          const sub = backendSubmissions.find(x => Number(x.assignmentId) === Number(a.id));
+          const status = String(sub?.status || "NOT_SUBMITTED").toUpperCase(), accepted = status === "ACCEPTED";
+          const labels = { ACCEPTED:"Accepted", SUBMITTED:"Under review", NEEDS_CHANGES:"Try again", NOT_SUBMITTED:"Not submitted" };
+          const locked = !a.released;
+          const input = a.questionType === "MCQ" ?
+            `<fieldset class="question-options"><legend>Choose one answer</legend>${String(a.mcqOptions||"").split(/\r?\n/).filter(Boolean).map((option,i)=>`<label><input type="radio" name="answer" value="${i+1}" required ${String(sub?.answer)===String(i+1)?"checked":""} ${accepted?"disabled":""}> <span>${esc(option)}</span></label>`).join("")}</fieldset>` :
+            `<label class="field">${a.questionType === "CODING" ? "Java solution" : "Your answer"}<textarea class="${a.questionType === "CODING" ? "code-editor" : ""}" name="answer" maxlength="20000" required ${accepted?"disabled":""}>${esc(sub?.answer || a.starterCode || "")}</textarea></label>`;
+          return `<details class="assignment-row"><summary><span><strong>${esc(a.title)}</strong><small>${esc(a.lessonTitle)} · ${esc(a.difficulty || "EASY")} · ${esc(a.points??10)} marks</small></span><span class="schedule-status ${locked?"locked":accepted?"completed":"pending"}">${locked?"Locked":esc(labels[status]||status)}</span><span class="chevron">${icon("down")}</span></summary><div class="answer-body question-workspace">
+            <div>${questionDetails(a)}</div>
+            <div class="solution-panel">${locked ? '<p class="empty">Not released yet.</p>' : `<form data-backend-assignment="${esc(a.id)}">${input}<p class="muted">${a.evaluationMode==="AUTOMATIC"?"Your answer is evaluated on submission.":"Your submitted work will be evaluated by academy staff."}</p><button class="btn" ${accepted?"disabled":""}>${accepted?"Accepted":a.evaluationMode==="AUTOMATIC"?"Check answer":sub?"Resubmit solution":"Submit solution"}</button></form>
+            ${sub?.awardedPoints != null ? `<p><strong>Marks: ${esc(sub.awardedPoints)} / ${esc(a.points)}</strong></p>` : ""}
+            ${sub?.feedback ? `<div class="feedback"><strong>Feedback</strong><p>${esc(sub.feedback)}</p></div>` : ""}`}</div>
+          </div></details>`;
         }).join("") || '<p class="empty">No assignments available yet.</p>';
       }
-
+      function streakCards(data) {
+        if (!data) return '<p class="empty">Streak data unavailable.</p>';
+        const cards=[["Learning",data.learning,"days"],["Coding",data.coding,"days"],["Attendance",data.attendance,"classes"]];
+        return `<section class="streak-grid">${cards.map(([name,v,unit])=>`<article class="panel pad streak-stat"><span class="streak-name">${icon("flame")} ${name} streak</span><strong>${Number(v?.current||0)} <small>${unit}</small></strong><p>Longest: ${Number(v?.longest||0)} ${unit}</p></article>`).join("")}</section>`;
+      }
+      function activityCalendar(data) {
+        if (!data) return "";
+        // Dates are represented as calendar days in Asia/Kolkata; UTC math only steps across dates.
+        const today = new Intl.DateTimeFormat("en-CA",{timeZone:"Asia/Kolkata",year:"numeric",month:"2-digit",day:"2-digit"}).formatToParts(new Date());
+        const date = key=>today.find(x=>x.type===key).value;
+        const day0=new Date(Date.UTC(+date("year"),+date("month")-1,+date("day")));
+        const learning=new Set(data.learningDays||[]), coding=new Set(data.codingDays||[]);
+        return `<section class="panel pad"><h2>Last 28 days</h2><div class="streak-calendar">${Array.from({length:28},(_,i)=>{const d=new Date(day0.getTime()-(27-i)*86400000).toISOString().slice(0,10);return `<span class="activity-day ${coding.has(d)?"coding":learning.has(d)?"learned":""}" title="${d} · ${coding.has(d)?"Coding":learning.has(d)?"Learning":"No activity"}" aria-label="${d}">${Number(d.slice(-2))}</span>`;}).join("")}</div><p class="muted">Green: learning · Blue: coding accepted · Grey: no recorded activity</p></section>`;
+      }
       function progressCards() {
         const data = backendProgress
           ? {
@@ -1025,8 +1031,8 @@ function canAccessResource(studentId, lessonId, resource) {
         const solving = Number(backendProgress?.assignmentCompletionPercent ?? 0);
         const accepted = Number(backendProgress?.acceptedAssignments ?? 0);
         const released = Number(backendProgress?.releasedAssignments ?? 0);
-        const attendanceStreak = Number(backendProgress?.attendanceStreak ?? 0);
-        const problemStreak = Number(backendProgress?.problemStreak ?? 0);
+        const attendanceStreak = Number(backendStreaks?.attendance?.current ?? 0);
+        const problemStreak = Number(backendStreaks?.coding?.current ?? 0);
         return `<aside class="student-performance-aside panel" aria-label="Performance summary">
           <div class="student-performance-aside-heading"><span>${icon("chart")}</span><h2>Performance</h2></div>
           <p class="student-performance-aside-intro"><strong>CONSISTENCY BUILDS PROGRESS</strong><span>Your learning, at a glance</span><small>Latest metrics from your academy records.</small></p>
@@ -1102,8 +1108,8 @@ function canAccessResource(studentId, lessonId, resource) {
         const accepted = Number(backendProgress?.acceptedAssignments ?? 0);
         const released = Number(backendProgress?.releasedAssignments ?? 0);
         const pending = Number(backendProgress?.pendingAssignments ?? 0);
-        const attendanceStreak = Number(backendProgress?.attendanceStreak ?? 0);
-        const problemStreak = Number(backendProgress?.problemStreak ?? 0);
+        const attendanceStreak = Number(backendStreaks?.attendance?.current ?? 0);
+        const problemStreak = Number(backendStreaks?.coding?.current ?? 0);
         return `<div class="student-performance-page-head"><div><span class="curriculum-kicker">YOUR LEARNING OVERVIEW</span><h1>Performance</h1><p>Progress updates when your attendance and assignment reviews are recorded.</p></div><button class="btn light" data-page="classroom">Open classroom</button></div>
           <section class="student-performance-hero panel"><div class="student-performance-hero-copy"><span class="kicker">CONSISTENCY BUILDS PROGRESS</span><h2>Your learning, at a glance</h2><p>Use these metrics to decide what to focus on next.</p></div><div class="student-performance-rings">
             <div class="student-ring accent-yellow" style="--ring-value:${Math.max(0, Math.min(100, attendance))}%"><span>${attendance}%</span><small>Attendance</small></div>
@@ -1112,10 +1118,10 @@ function canAccessResource(studentId, lessonId, resource) {
           <div class="student-performance-detail-grid">
             <article class="student-performance-detail accent-blue"><span>Class attendance</span><strong>${present} <small>/ ${lessonsTotal}</small></strong><p>${attendance}% of recorded class attendance</p><progress max="100" value="${attendance}"></progress></article>
             <article class="student-performance-detail accent-pink"><span>Accepted assignments</span><strong>${accepted} <small>/ ${released}</small></strong><p>${pending} released assignment${pending === 1 ? "" : "s"} still need attention</p><progress max="100" value="${solving}"></progress></article>
-            <article class="student-performance-detail accent-orange"><span>Attendance streak</span><strong>${attendanceStreak} <small>classes</small></strong><p>Consecutive completed classes attended</p></article>
-            <article class="student-performance-detail accent-violet"><span>Practice goal</span><strong>${esc(backendProgress?.pointsToday ?? 0)} / ${esc(backendProgress?.dailyPointsGoal ?? 50)} <small>points today</small></strong><p>${problemStreak} goal days earned; missed days halve the streak after midnight (India time).</p></article>
+            
+            <article class="student-performance-detail accent-violet"><span>Practice goal</span><strong>${esc(backendProgress?.pointsToday ?? 0)} / ${esc(backendProgress?.dailyPointsGoal ?? 50)} <small>points today</small></strong><p>Accepted marks from work submitted today.</p></article>
           </div>
-          <section class="student-performance-note panel"><h2>How these numbers work</h2><p>Attendance is based on completed classes marked by your instructor. Assignment completion counts accepted work among assignments released to you. Streaks depend on the attendance and review records stored by the academy.</p></section>`;
+          ${streakCards(backendStreaks)}${activityCalendar(backendStreaks)}<section class="student-performance-note panel"><h2>How these numbers work</h2><p>Attendance is based on completed classes marked by your instructor. Assignment completion counts accepted work among assignments released to you. Learning days count a completed recording, present attendance, or accepted assignment. Coding days count accepted coding solutions. One credit per day; a missed full day resets daily streaks. Attendance counts consecutive classes marked present. All days use India time.</p></section>`;
       }
 
       function studentCurriculumPage() {
@@ -1197,7 +1203,7 @@ function canAccessResource(studentId, lessonId, resource) {
           Number(item.lessonId) === Number(lesson?.lessonId) ||
           (item.lessonTitle && item.lessonTitle === (lesson?.title || lesson?.lessonTitle))
         );
-        const sessionContent = `<div class="student-recording-stage"><div class="student-recording-art"><span class="student-video-icon">${icon("play")}</span><span class="student-recording-art-title">${esc(lesson?.courseName || "CODRAX ACADEMY")}<strong>${esc(lesson?.title || lesson?.lessonTitle || "Session recording")}</strong></span><span class="student-recording-progress"></span></div><div class="student-recording-info"><span class="label ${session?.status === "COMPLETED" ? "green" : "orange"}">${session?.status === "COMPLETED" ? "SESSION RECORDING" : "UPCOMING SESSION"}</span><h2>${esc(lesson?.title || lesson?.lessonTitle || "Class session")}</h2><p>${esc(session ? sessionDateTime(session) : lessonScheduleText(lesson || {}))}</p><div class="actions">${recordingUrl ? `<a class="btn" href="${esc(recordingUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Watch recording" title="Watch recording">${icon("play")}</a>` : ""}${liveUrl ? `<a class="btn light" href="${esc(liveUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Join live class" title="Join live class">${icon("play")}</a>` : ""}${!recordingUrl && !liveUrl ? '<span class="label locked">Recording or meeting link is not available yet</span>' : ""}</div></div></div>`;
+        const sessionContent = `<div class="student-recording-stage"><div class="student-recording-art"><span class="student-video-icon">${icon("play")}</span><span class="student-recording-art-title">${esc(lesson?.courseName || "CODRAX ACADEMY")}<strong>${esc(lesson?.title || lesson?.lessonTitle || "Session recording")}</strong></span><span class="student-recording-progress"></span></div><div class="student-recording-info"><span class="label ${session?.status === "COMPLETED" ? "green" : "orange"}">${session?.status === "COMPLETED" ? "SESSION RECORDING" : "UPCOMING SESSION"}</span><h2>${esc(lesson?.title || lesson?.lessonTitle || "Class session")}</h2><p>${esc(session ? sessionDateTime(session) : lessonScheduleText(lesson || {}))}</p><div class="actions">${recordingUrl ? `<a class="btn" href="${esc(recordingUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Watch recording" title="Watch recording">${icon("play")}</a>` : ""}${liveUrl ? `<a class="btn light" href="${esc(liveUrl)}" target="_blank" rel="noopener noreferrer" aria-label="Join live class" title="Join live class">${icon("play")}</a>` : ""}${recordingUrl ? `<form data-complete-lesson="${esc(lesson.lessonId)}"><button class="btn light" ${(backendStreaks?.completedLessonIds||[]).map(String).includes(String(lesson.lessonId))?"disabled":""}>${(backendStreaks?.completedLessonIds||[]).map(String).includes(String(lesson.lessonId))?"Completed":"Mark recording completed"}</button></form>` : ""}${!recordingUrl && !liveUrl ? '<span class="label locked">Recording or meeting link is not available yet</span>' : ""}</div></div></div>`;
         let tabContent = sessionContent;
         if (studentLessonTab === "assignment") tabContent = `<div class="student-class-tab-body">${backendAssignmentRows(lessonAssignments)}</div>`;
         if (studentLessonTab === "practice") tabContent = `<div class="student-class-tab-body"><h2>Additional problems</h2><p class="muted">Optional practice will appear here when published for this lesson.</p></div>`;
@@ -1813,7 +1819,7 @@ function instructorAssignments() {
       ${accountAvatar(submission.studentEmail, submission.studentName)}
       <h3>${esc(submission.studentName)} · ${esc(submission.assignmentTitle)}</h3>
       <pre>${esc(submission.answer)}</pre>
-      <form data-admin-review="${esc(submission.id)}">
+      <form data-admin-review="${esc(submission.id)}"><label class="field">Marks awarded (out of ${esc(submission.maxPoints ?? 10)})<input name="awardedPoints" type="number" min="0" max="${esc(submission.maxPoints ?? 10)}" placeholder="Full marks if accepted, otherwise 0"></label>
         <label class="field">
           Reviewer feedback
           <textarea name="feedback" required maxlength="2000"></textarea>
@@ -2390,7 +2396,7 @@ function classroomPage() {
 
           ${isAdmin ? `<label class="field admin-course-filter">Show course
             <select id="admin-curriculum-course"><option value="">All courses</option>
-              ${adminOptions(adminCourses, "id", course => course.name, adminCurriculumCourseId)}
+              ${adminOptions(activeCurriculumCourses(), "id", course => course.name, adminCurriculumCourseId)}
             </select></label>` : ""}
           <section class="curriculum-summary" aria-label="Curriculum summary">
             <div><strong>${visibleCourses.length}</strong><span>Courses</span></div>
@@ -2492,7 +2498,7 @@ function classroomPage() {
                 <h3>${esc(row.studentName)}</h3><p>${esc(row.studentEmail)}</p>
                 <p><strong>Attendance:</strong> ${esc(row.presentLessons)} / ${esc(row.totalLessons)} (${esc(row.attendancePercent)}%)</p>
                 <p><strong>Assignments:</strong> ${esc(row.acceptedAssignments)} accepted · ${esc(row.pendingAssignments)} pending (${esc(row.assignmentCompletionPercent)}%)</p>
-                <p><strong>Streaks:</strong> ${esc(row.attendanceStreak)} attendance · ${esc(row.problemStreak)} practice days</p>
+                <p><strong>Streaks:</strong> ${esc(row.attendanceStreak)} attendance · ${esc(row.problemStreak)} coding days</p>
               </article>
             `).join("") || `<p class="empty">${instructorLoadError ? `Could not load student progress: ${esc(instructorLoadError)}` : "No student progress is available for your assigned courses yet."}</p>`}</div>`;
         }
@@ -2907,7 +2913,7 @@ function adminPerformance() {
     (!adminPerformanceCourseId || String(item.courseId) === String(adminPerformanceCourseId)) &&
     (!adminPerformanceBatchId || String(item.batchId) === String(adminPerformanceBatchId))
   );
-  const batches = adminBatches.filter(batch =>
+  const batches = activeCurriculumBatches().filter(batch =>
     !adminPerformanceCourseId || String(batch.courseId) === String(adminPerformanceCourseId)
   );
 
@@ -2917,7 +2923,7 @@ function adminPerformance() {
       <button class="btn light" type="button" data-admin-refresh>Refresh</button>
     </div>
     <div class="admin-filters">
-      <label class="field">Course<select id="admin-performance-course"><option value="">All courses</option>${adminOptions(adminCourses, "id", course => course.name, adminPerformanceCourseId)}</select></label>
+      <label class="field">Course<select id="admin-performance-course"><option value="">All courses</option>${adminOptions(activeCurriculumCourses(), "id", course => course.name, adminPerformanceCourseId)}</select></label>
       <label class="field">Batch<select id="admin-performance-batch"><option value="">All batches</option>${adminOptions(batches, "id", batch => batch.name, adminPerformanceBatchId)}</select></label>
       <span class="label">${filtered.length} learner records</span>
     </div>
@@ -2933,7 +2939,7 @@ function adminPerformance() {
             <div><small>Attendance</small><strong>${esc(item.attendancePercent ?? 0)}%</strong></div>
             <div><small>Assignment completion</small><strong>${esc(item.assignmentCompletionPercent ?? 0)}%</strong></div>
             <div><small>Attendance streak</small><strong>${esc(item.attendanceStreak ?? 0)}</strong></div>
-            <div><small>Practice streak</small><strong>${esc(item.problemStreak ?? 0)} days</strong></div>
+            <div><small>Coding streak</small><strong>${esc(item.problemStreak ?? 0)} days</strong></div>
           </div>
           <p class="muted" style="font-size:11px">${esc(item.acceptedAssignments ?? 0)} accepted of ${esc(item.releasedAssignments ?? 0)} released · ${esc(item.presentLessons ?? 0)} present of ${esc(item.totalLessons ?? 0)} lessons</p>
           <button class="btn light" data-admin-student="${esc(item.studentId)}">View learner details</button>
@@ -2993,14 +2999,6 @@ function adminStudentDetail() {
         <button class="btn" type="submit">Save learner details</button>
       </form>
     </section>
-    <section class="panel pad admin-subsection">
-      <h2>Give access to another course</h2>
-      <form data-admin-student-enroll="${esc(learner.studentId)}" class="form-grid">
-        <label class="field">Course<select name="courseId" required>${adminOptions(adminCourses.filter(item => !courses.some(row => String(row.courseId) === String(item.id))), "id", item => item.name)}</select></label>
-        <button class="btn" type="submit">Enroll learner</button>
-      </form>
-    </section>
-
     <section class="panel pad"><h2>Permitted modules</h2>${moduleAccessEditor("student",learner.studentId)}</section><section class="panel pad"><h2>Lesson resources</h2>${mainCurriculumModules().filter(m=>(adminStudentModuleGrants[learner.studentId]||[]).includes(Number(m.id))).map(m=>fold("student-resource-"+learner.studentId+"-"+m.id,`<strong>${esc(m.name)}</strong>`,moduleLessons(m).map(l=>{const access=(adminAccessByStudent[learner.studentId]||[]).find(a=>Number(a.lessonId)===Number(l.id));return `<form class="access-row" data-admin-access="true" data-student-id="${esc(learner.studentId)}" data-lesson-id="${esc(l.id)}"><strong>${esc(l.title)}</strong><label><input type="checkbox" name="liveAllowed" ${access?.liveAllowed?"checked":""}>Live class</label><label><input type="checkbox" name="recordingAllowed" ${access?.recordingAllowed?"checked":""}>Recording</label><button class="btn light">Save</button></form>`;}).join(""))).join("")||'<p class="empty">No accessible modules yet.</p>'}</section>
     <section class="panel pad">
       <h2>Enrolled courses</h2>
@@ -3019,10 +3017,10 @@ function adminStudentDetail() {
     <section class="panel pad admin-subsection">
       <h2>Remove this learner</h2>
       <p class="muted">Review courses, submissions, and support history above and below before deleting this account and its records.</p>
-      <button class="btn gray" type="button" data-delete-student="${esc(learner.studentId)}">Delete student and history</button>
+      ${studentAccountActions(learner.studentId)}
     </section>
 
-    <h2 class="section-heading">Course performance</h2>
+    <h2 class="section-heading">Learning streaks</h2>${streakCards(adminStudentStreaks[learner.studentId])}${activityCalendar(adminStudentStreaks[learner.studentId])}<h2 class="section-heading">Course performance</h2>
     ${courseProgress.map(item => `
       <section class="panel pad" style="margin-bottom:14px">
         <div class="row">
@@ -3033,7 +3031,7 @@ function adminStudentDetail() {
           <div class="admin-metric"><span>Attendance</span><strong>${esc(item.attendancePercent)}%</strong><small>${esc(item.presentLessons)} / ${esc(item.totalLessons)} present</small></div>
           <div class="admin-metric"><span>Assignment completion</span><strong>${esc(item.assignmentCompletionPercent)}%</strong><small>${esc(item.acceptedAssignments)} / ${esc(item.releasedAssignments)} accepted</small></div>
           <div class="admin-metric"><span>Pending assignments</span><strong>${esc(item.pendingAssignments)}</strong></div>
-          <div class="admin-metric"><span>Streaks</span><strong>${esc(item.attendanceStreak)} / ${esc(item.problemStreak)}</strong><small>Classes / practice days</small></div>
+          <div class="admin-metric"><span>Streaks</span><strong>${esc(item.attendanceStreak)} / ${esc(item.problemStreak)}</strong><small>Classes / coding days</small></div>
         </div>
       </section>
     `).join("") || '<p class="empty">No course progress records found.</p>'}
@@ -3099,8 +3097,8 @@ function renderBulkAssignmentFields(count) {
 }
 
 function adminClassroom() {
-  const courses = adminCourses;
-  const batches = adminBatches.filter(batch =>
+  const courses = activeCurriculumCourses();
+  const batches = activeCurriculumBatches().filter(batch =>
     !adminEnrollmentCourseId || String(batch.courseId) === String(adminEnrollmentCourseId)
   );
   const sessions = adminClassSessions.filter(item =>
@@ -3139,7 +3137,7 @@ function adminClassroom() {
       <h2>Schedule a batch class</h2>
       <p class="muted">The instructor must already be assigned to the selected batch.</p>
       <form data-admin-action="class-session" class="form-grid">
-        <label class="field">Batch<select name="batchId" id="admin-class-session-batch" required><option value="">Choose a batch</option>${adminOptions(adminBatches, "id", batch => `${batch.name} · ${batch.courseName || "Course"}`, adminClassSessionBatchId)}</select></label>
+        <label class="field">Batch<select name="batchId" id="admin-class-session-batch" required><option value="">Choose a batch</option>${adminOptions(activeCurriculumBatches(), "id", batch => `${batch.name} · ${batch.courseName || "Course"}`, adminClassSessionBatchId)}</select></label>
         <label class="field">Lesson<select name="lessonId" required>${adminOptions(adminLessons, "id", lesson => `${lesson.moduleName || "Module"} · ${lesson.title}`)}</select></label>
         <label class="field">Assigned instructor<select name="instructorId" required><option value="">${adminClassSessionInstructors.length ? "Choose an assigned instructor" : "Choose a batch first"}</option>${adminOptions(adminClassSessionInstructors, "instructorId", instructor => instructor.instructorEmail)}</select></label>
         <label class="field">Starts at<input name="startsAt" type="datetime-local" required></label>
@@ -3151,7 +3149,9 @@ function adminClassroom() {
   `;
 }
 
-function mainCurriculumCourse() { return adminCourses.find(c => c.code === "CODRAX_CURRICULUM"); }
+function mainCurriculumCourse() { return adminCourses.find(c => String(c.code).toUpperCase() === "CODRAX_CURRICULUM"); }
+function activeCurriculumCourses(){ const course=mainCurriculumCourse(); return course?[course]:[]; }
+function activeCurriculumBatches(){ const id=mainCurriculumCourse()?.id; return adminBatches.filter(b=>id!=null&&String(b.courseId)===String(id)); }
 function mainCurriculumModules() {
   const course = mainCurriculumCourse();
   return adminModules.filter(m => course && Number(m.courseId) === Number(course.id)).sort((a,b) => a.moduleOrder-b.moduleOrder);
@@ -3193,10 +3193,46 @@ function adminCurriculumWorkspace() {
       <details class="admin-subsection"><summary>Add lesson</summary><form data-admin-action="lesson" class="form-grid"><input type="hidden" name="courseModuleId" value="${esc(m.id)}"><label class="field">Topic<input name="title" maxlength="150" required></label><label class="field">Order<input name="lessonOrder" type="number" min="1" value="${Math.max(0,...moduleLessons(m).map(l=>Number(l.lessonOrder)))+1}" required></label><label class="field">Schedule<input name="scheduledAt" type="datetime-local"></label><label class="field">Time zone<input name="timeZone" value="Asia/Kolkata"></label><label class="field">Live link<input name="liveLink" type="url"></label><label class="field">Recording link<input name="recordingLink" type="url"></label><button class="btn">Add lesson</button></form></details>`
     )).join("")}`;
 }
+function questionEditor(lessonId) {
+  const field=(name,label,placeholder="")=>`<label class="field">${label}<textarea name="${name}" maxlength="12000" placeholder="${esc(placeholder)}"></textarea></label>`;
+  return `<form data-admin-action="assignment" class="question-editor"><input type="hidden" name="lessonId" value="${esc(lessonId)}">
+  <label class="field">Question title<input name="title" maxlength="150" required></label>
+  <div class="question-form-grid"><label class="field">Question type<select name="questionType"><option>CODING</option><option>MCQ</option><option>THEORY</option><option>PROJECT</option></select></label>
+  <label class="field">Difficulty<select name="difficulty"><option>EASY</option><option>MEDIUM</option><option>HARD</option></select></label>
+  <label class="field">Marks<input name="points" type="number" min="1" max="100" value="10" required></label>
+  <label class="field">Evaluation<select name="evaluationMode"><option value="MANUAL">Manual review</option><option value="AUTOMATIC" disabled>Automatic (MCQ only)</option></select></label></div>
+  <label class="field">Problem statement<textarea name="instructions" required maxlength="10000"></textarea></label>
+  <div class="question-coding-fields">${field("constraintsText","Constraints","1 ≤ N ≤ 100000")}<div class="question-form-grid">${field("inputFormat","Input format")}${field("outputFormat","Output format")}</div>
+  ${[1,2].map(i=>`<fieldset class="question-example"><legend>Example ${i}</legend><div class="question-form-grid">${field("exampleInput"+i,"Sample input")}${field("exampleOutput"+i,"Expected output")}</div>${field("exampleExplanation"+i,"Explanation")}</fieldset>`).join("")}
+  ${field("starterCode","Starter code (optional)")}</div>
+  <div class="question-mcq-fields" hidden>${field("mcqOptions","Answer options (one per line)") }<label class="field">Correct option number (for automatic grading)<input type="number" min="1" max="6" name="correctOption" placeholder="1"></label></div>
+  ${field("hint","Hint (optional)")}<button class="btn">Save question</button></form>`;
+}
+function studentOnboardingForm() {
+  const course=mainCurriculumCourse();
+  const batches=adminBatches.filter(b=>String(b.courseId)===String(course?.id) && b.active!==false);
+  return `<details class="panel pad admin-subsection"><summary><strong>Add student</strong></summary><form data-admin-action="student" class="question-editor">
+    <div class="question-form-grid"><label class="field">Full name<input name="fullName" required maxlength="100"></label><label class="field">Email<input name="email" type="email" required maxlength="150"></label><label class="field">Mobile number<input name="phoneNumber" type="tel" maxlength="30"></label><label class="field">Course<input value="${esc(course?.name || "Codrax curriculum")}" readonly></label><label class="field">Batch<select name="batchId"><option value="">Assign later</option>${adminOptions(batches,"id",b=>b.name)}</select></label></div>
+    <fieldset class="module-choice"><legend>Module access</legend><label><input type="checkbox" name="allModules" data-onboarding-all> Give access to all modules</label><div class="module-choice-grid">${adminGrantableModules.map(m=>`<label><input type="checkbox" name="moduleIds" value="${esc(m.id)}"> ${esc(m.moduleOrder)}. ${esc(m.name)}</label>`).join("")}</div></fieldset>
+    <p class="muted">A password setup link is sent using the existing academy mail configuration.</p><button class="btn" ${!course||!adminGrantableModules.length?"disabled":""}>Create student and grant access</button></form></details>`;
+}
+document.addEventListener("change", event => {
+  const el=event.target, form=el.closest("form");
+  if (!form) return;
+  if (el.matches("[data-onboarding-all]")) form.querySelectorAll('[name="moduleIds"]').forEach(x=>{x.checked=el.checked;x.disabled=el.checked;});
+  if (el.name==="questionType" && form.matches(".question-editor")) {
+    const mcq=el.value==="MCQ"; form.querySelector(".question-mcq-fields").hidden=!mcq;
+    form.querySelector(".question-coding-fields").hidden=el.value!=="CODING";
+    const mode=form.elements.evaluationMode; mode.querySelector('[value="AUTOMATIC"]').disabled=!mcq;
+    if (!mcq) mode.value="MANUAL";
+  }
+});
 function adminAssignmentsPage() {
   const modules = mainCurriculumModules();
   const releaseForm = (item, kind) => {
-    const recipients = kind === "student" ? adminStudents : adminBatches;
+    const lesson=adminLessons.find(l=>Number(l.id)===Number(item.lessonId));
+    const module=adminModules.find(m=>Number(m.id)===Number(lesson?.courseModuleId ?? lesson?.moduleId)) || mainCurriculumModules().find(m=>moduleLessons(m).some(l=>Number(l.id)===Number(item.lessonId)));
+    const recipients = kind === "student" ? adminStudents.filter(s=>(adminStudentModuleGrants[s.id]||[]).includes(Number(module?.id))) : adminBatches.filter(b=>String(b.courseId)===String(mainCurriculumCourse()?.id));
     const rows = (kind === "student" ? adminReleaseRows.students : adminReleaseRows.batches) || [];
     const released = rows.filter(r=>Number(r.assignmentId)===Number(item.id)).map(r=>Number(r.targetId));
     return `<form data-target-release="${kind}" data-assignment-id="${esc(item.id)}" class="form-grid">
@@ -3208,10 +3244,10 @@ function adminAssignmentsPage() {
     modules.map(m=>fold("assign-module-"+m.id,`<strong>${esc(m.moduleOrder)}. ${esc(m.name)}</strong>`, moduleLessons(m).map(l=>{
       const items=adminAssignments.filter(a=>Number(a.lessonId)===Number(l.id));
       return fold("assign-lesson-"+l.id,`<strong>${esc(l.lessonOrder)}. ${esc(l.title)}</strong><small>${items.length} assignments</small>`,
-        items.map(a=>`<section class="panel pad admin-subsection"><h3>${esc(a.title)}</h3><p>${esc(a.instructions)}</p><p class="muted">${a.released?"Legacy global release active · revoke it below before restricting recipients":"Recipient-specific release"}</p>${a.released?`<form data-admin-action="release"><input type="hidden" name="assignmentId" value="${esc(a.id)}"><button class="btn light">Disable global release</button></form>`:""}${releaseForm(a,"batch")}${releaseForm(a,"student")}<button class="btn gray" data-delete-assignment="${esc(a.id)}">Delete assignment</button></section>`).join("")+
-         `<details class="admin-subsection"><summary>Add assignment</summary><form data-admin-action="assignment"><input type="hidden" name="lessonId" value="${esc(l.id)}"><label class="field">Title<input name="title" maxlength="150" required></label><label class="field">Instructions<textarea name="instructions" required maxlength="10000"></textarea></label><label class="field">Points<input name="points" type="number" min="1" max="100" value="10" required></label><button class="btn">Save assignment</button></form></details>`);
+        items.map(a=>`<section class="panel pad admin-subsection"><h3>${esc(a.title)}</h3>${questionDetails(a)}<p class="muted">${a.released?"Legacy global release active · revoke it below before restricting recipients":"Recipient-specific release"}</p>${a.released?`<form data-admin-action="release"><input type="hidden" name="assignmentId" value="${esc(a.id)}"><button class="btn light">Disable global release</button></form>`:""}${releaseForm(a,"batch")}${releaseForm(a,"student")}<button class="btn gray" data-delete-assignment="${esc(a.id)}">Delete assignment</button></section>`).join("")+
+         `<details class="admin-subsection"><summary>Add assignment</summary>${questionEditor(l.id)}</details>`);
     }).join("")||'<p class="empty">No lessons yet.</p>')).join("") +
-    `<section class="panel pad admin-subsection"><h2>Submission review</h2>${adminPendingSubmissions.map(submission=>`<details class="admin-subsection"><summary>${esc(submission.studentName)} · ${esc(submission.assignmentTitle)}</summary><pre>${esc(submission.answer)}</pre><form data-admin-review="${esc(submission.id)}"><label class="field">Feedback<textarea name="feedback" required maxlength="2000"></textarea></label><button class="btn" name="decision" value="ACCEPTED">Accept</button><button class="btn light" name="decision" value="NEEDS_CHANGES">Request changes</button></form></details>`).join("")||'<p class="empty">No pending submissions.</p>'}</section>`;
+    `<section class="panel pad admin-subsection"><h2>Submission review</h2>${adminPendingSubmissions.map(submission=>`<details class="admin-subsection"><summary>${esc(submission.studentName)} · ${esc(submission.assignmentTitle)}</summary><pre>${esc(submission.answer)}</pre><form data-admin-review="${esc(submission.id)}"><label class="field">Marks awarded (out of ${esc(submission.maxPoints ?? 10)})<input name="awardedPoints" type="number" min="0" max="${esc(submission.maxPoints ?? 10)}" placeholder="Full marks if accepted, otherwise 0"></label><label class="field">Feedback<textarea name="feedback" required maxlength="2000"></textarea></label><button class="btn" name="decision" value="ACCEPTED">Accept</button><button class="btn light" name="decision" value="NEEDS_CHANGES">Request changes</button></form></details>`).join("")||'<p class="empty">No pending submissions.</p>'}</section><section class="panel pad admin-subsection"><h2>Recent evaluations</h2>${adminReviewHistoryError ? `<p class="empty">${esc(adminReviewHistoryError)}</p>` : (adminReviewHistory||[]).map(sub=>`<details class="admin-subsection"><summary>${esc(sub.studentName)} · ${esc(sub.assignmentTitle)} · ${esc(sub.status)} · ${esc(sub.awardedPoints ?? "—")} / ${esc(sub.maxPoints)}</summary><pre>${esc(sub.answer)}</pre><p>${esc(sub.feedback || "")}</p></details>`).join("") || '<p class="empty">No evaluated submissions yet.</p>'}</section>`;
 }
 document.addEventListener("toggle", event => {
   const key = event.target.dataset?.foldKey;
@@ -3294,10 +3330,17 @@ function adminSupportSessionsPage() {
           ]);
 
         adminStudents = students;
+        adminStudentEnrollments = {};
+        try {
+          const enrollments=await apiJson("/api/admin/student-onboarding/enrollments");
+          for (const row of enrollments) (adminStudentEnrollments[row.studentId] ||= []).push(row);
+          adminEnrollmentDirectoryError=null;
+        } catch(e) { adminEnrollmentDirectoryError=e.message; }
         adminInstructors = instructors;
         adminCourses = courses;
         backendSupport = supportRequests;
         adminPendingSubmissions = pendingSubmissions;
+        try { adminReviewHistory=await apiJson("/api/admin/assignment-reviews"); adminReviewHistoryError=null; } catch(e){adminReviewHistory=[];adminReviewHistoryError=e.message;}
 
         const grantableResult = await apiJson("/api/admin/modules").catch(() => []);
         adminGrantableModules = (Array.isArray(grantableResult) ? grantableResult : [])
@@ -3533,38 +3576,45 @@ instructorAssignmentStatuses = Object.fromEntries(statusEntries);
           </option>
         `).join("");
       }
+function studentAccountActions(studentId) {
+  return `<div class="student-account-actions">
+    <button type="button" class="btn light" data-student-setup-email="${esc(studentId)}">Send / resend setup email</button>
+    <button type="button" class="btn light" data-student-set-password="${esc(studentId)}">Set password (test / recovery)</button>
+    <button type="button" class="btn danger" data-delete-student="${esc(studentId)}">Delete student</button>
+  </div>`;
+}
 function adminStudentsPage() {
   if (!isAdmin) return overview();
 
-  const filtered = adminStudentFilterSelected ? adminStudents.filter(student => (!adminStudentsCourseId && !adminStudentsBatchId) || adminStudentProgress.some(row =>
-    String(row.studentId) === String(student.id) && (!adminStudentsCourseId || String(row.courseId) === String(adminStudentsCourseId)) &&
+  const filtered = adminStudentFilterSelected ? adminStudents.filter(student => (!adminStudentsCourseId && !adminStudentsBatchId) || (adminStudentEnrollments[student.id] || []).some(row => (!adminStudentsCourseId || String(row.courseId) === String(adminStudentsCourseId)) &&
     (!adminStudentsBatchId || String(row.batchId) === String(adminStudentsBatchId)))) : [];
 
   return `
     <div class="workspace-title">
       <div>
         <h1>Students</h1>
-        <p>Enrolled courses and learning progress.</p><details><summary>Add student</summary><form data-admin-action="student"><label class="field">Full name<input name="fullName" required></label><label class="field">Email<input name="email" type="email" required></label><button class="btn">Create student</button></form></details>
+        <p>Enrolled courses and learning progress.</p>${studentOnboardingForm()}
       </div>
     </div>
 
     <div class="admin-filters">
       <label class="field">Course
         <select id="admin-students-course"
-                ${adminProgressError ? "disabled" : ""}>
+                >
           <option value="choose" ${adminStudentFilterSelected?"":"selected"} disabled>Choose course / all students</option><option value="" ${adminStudentFilterSelected&&!adminStudentsCourseId?"selected":""}>All students</option>
           ${adminOptions(
-            adminCourses,
+            activeCurriculumCourses(),
             "id",
             course => course.name,
             adminStudentsCourseId
           )}
         </select>
       </label>
-      <label class="field">Batch<select id="admin-students-batch"><option value="">All batches</option>${adminOptions(adminBatches.filter(b=>!adminStudentsCourseId||String(b.courseId)===String(adminStudentsCourseId)),"id",b=>b.name,adminStudentsBatchId)}</select></label>
+      <label class="field">Batch<select id="admin-students-batch"><option value="">All batches</option>${adminOptions(activeCurriculumBatches().filter(b=>!adminStudentsCourseId||String(b.courseId)===String(adminStudentsCourseId)),"id",b=>b.name,adminStudentsBatchId)}</select></label>
       <span class="label">${filtered.length} students</span>
     </div>
 
+    ${adminEnrollmentDirectoryError && (adminStudentsCourseId || adminStudentsBatchId) ? `<p class="empty">Enrollment filter unavailable: ${esc(adminEnrollmentDirectoryError)}</p>` : ""}
     ${adminProgressError
       ? `<p class="empty">Progress unavailable: ${esc(adminProgressError)}</p>`
       : ""}
@@ -3584,7 +3634,7 @@ function adminStudentsPage() {
             <p class="student-meta">${esc(student.email)}</p>
 
             ${adminProgressError
-              ? `<p class="muted">Course and progress data unavailable.</p>`
+              ? `<p class="muted">Progress unavailable. ${(adminStudentEnrollments[student.id]||[]).map(e=>esc(e.courseName)+" · "+esc(e.batchName||"Batch not assigned")).join(" / ")||"No enrollment found"}.</p>`
               : progress.length
                 ? progress.map(row => `
                     <div class="admin-subsection">
@@ -3608,7 +3658,7 @@ function adminStudentsPage() {
                           </strong>
                         </div>
                         <div>
-                          <small>Practice streak</small>
+                          <small>Coding streak</small>
                           <strong>${esc(row.problemStreak ?? 0)} days</strong>
                         </div>
                         <div>
@@ -3640,6 +3690,7 @@ function adminStudentsPage() {
                     data-remove-all-enrollments="${esc(student.id)}">
               Remove all enrollments
             </button>
+            ${studentAccountActions(student.id)}
 
           </article>
         `;
@@ -3691,7 +3742,7 @@ async function loadAdminInstructorDirectory() {
 function adminInstructorsPage() {
   if (!isAdmin) return overview();
 
-  const batches = adminBatches.filter(batch =>
+  const batches = activeCurriculumBatches().filter(batch =>
     !adminInstructorsCourseId ||
     String(batch.courseId) === String(adminInstructorsCourseId)
   );
@@ -3727,7 +3778,7 @@ function adminInstructorsPage() {
         <select id="admin-instructors-course">
           <option value="choose" ${adminInstructorFilterSelected?"":"selected"} disabled>Choose course / all instructors</option><option value="" ${adminInstructorFilterSelected&&!adminInstructorsCourseId?"selected":""}>All instructors</option>
           ${adminOptions(
-            adminCourses,
+            activeCurriculumCourses(),
             "id",
             course => course.name,
             adminInstructorsCourseId
@@ -3858,7 +3909,7 @@ function adminInstructorsPage() {
             <article class="admin-metric"><span>Scheduled classes</span><strong>${sessions.length}</strong></article>
           </section>
           <section class="panel pad"><h2>Teaching modules</h2>${moduleAccessEditor("instructor",instructor.id)}</section>
-          <section class="panel pad"><h2>Assign instructor</h2><form data-detail-instructor-batch="${esc(instructor.id)}" class="form-grid"><label class="field">Batch<select name="batchId" required><option value="">Select batch</option>${adminOptions(adminBatches,"id",b=>b.name+" · "+b.courseName)}</select></label><button class="btn">Assign batch</button></form><form data-detail-instructor-course="${esc(instructor.id)}" class="form-grid"><label class="field">Course<select name="courseId" required><option value="">Select course</option>${adminOptions(adminCourses,"id",c=>c.name)}</select></label><button class="btn light">Assign course</button></form></section>
+          <section class="panel pad"><h2>Assign instructor</h2><form data-detail-instructor-batch="${esc(instructor.id)}" class="form-grid"><label class="field">Batch<select name="batchId" required><option value="">Select batch</option>${adminOptions(activeCurriculumBatches(),"id",b=>b.name+" · "+b.courseName)}</select></label><button class="btn">Assign batch</button></form><form data-detail-instructor-course="${esc(instructor.id)}" class="form-grid"><label class="field">Course<select name="courseId" required><option value="">Select course</option>${adminOptions(activeCurriculumCourses(),"id",c=>c.name)}</select></label><button class="btn light">Assign course</button></form></section>
           <section class="panel pad"><h2>Scheduled classes</h2>${sessions.map(x=>`<p>${esc(x.lessonTitle||x.title||"Class")} · ${esc(x.batchName||"")} · ${esc(x.startsAt||"")} · ${esc(x.status||"")}</p>`).join("")||'<p class="empty">No classes scheduled.</p>'}</section>
           <section class="panel pad"><h2>Assigned courses</h2>
             ${courses.map(item => `<p>${esc(item.courseName)}</p>`).join("") || '<p class="empty">None assigned.</p>'}
@@ -3870,8 +3921,8 @@ function adminInstructorsPage() {
 
 function adminBatchesPage() {
   if (!isAdmin) return overview();
-  const courses = adminCourses;
-  const batches = adminBatches;
+  const courses = activeCurriculumCourses();
+  const batches = activeCurriculumBatches();
   return title("Batches","Create batches, assign instructors and manage student enrolments.") + `<h2 class="section-heading" id="admin-batches">Batch and instructor assignments</h2>
             <div class="quick-grid">
               <section class="panel pad">
@@ -4004,8 +4055,9 @@ document.querySelectorAll("[data-admin-only]").forEach(element => {
           button.hidden = !isStudent && !isAdmin;
         });
 
-        const attendanceStreak = backendProgress?.attendanceStreak;
-        const problemStreak = backendProgress?.problemStreak;
+        const attendanceStreak = backendStreaks?.attendance?.current;
+        const problemStreak = backendStreaks?.coding?.current;
+        const learningChip = $("#header-learning-streak"); if(learningChip) learningChip.textContent=backendStreaks?.learning?.current ?? "—";
         $("#header-attendance-streak").textContent = Number.isFinite(Number(attendanceStreak))
           ? Number(attendanceStreak) : "—";
         $("#header-problem-streak").textContent = Number.isFinite(Number(problemStreak))
@@ -4364,6 +4416,28 @@ if (isAdmin && event.target.id === "admin-instructors-batch") {
     return;
   }
 }
+if (isAdmin && (button.hasAttribute("data-student-setup-email") || button.hasAttribute("data-student-set-password"))) {
+  const sending=button.hasAttribute("data-student-setup-email");
+  const id=Number(sending?button.dataset.studentSetupEmail:button.dataset.studentSetPassword);
+  const student=adminStudents.find(s=>Number(s.id)===id);
+  if(!student) return;
+  button.disabled=true;
+  try {
+    if(sending) {
+      if(!window.confirm("Send a new password setup link to "+student.email+"? Previous unused links will expire.")) return;
+      await apiJson(`/api/admin/students/${id}/account/setup-email`,{method:"POST"});
+      toast("Setup email sent. Ask the student to check their inbox and spam folder.");
+    } else {
+      if(!window.confirm("Set a new password for "+student.email+"? Use this for test accounts or authorized recovery only.")) return;
+      const password=await askMaskedPassword("Set student password","New password (8–72 characters)",8);
+      if(password===null) return;
+      await apiJson(`/api/admin/students/${id}/account/password`,{method:"PATCH",body:JSON.stringify({password})});
+      toast("Password updated. Student can log in using their registered email.");
+    }
+  } catch(error) { toast("Account action failed: "+error.message); }
+  finally {button.disabled=false;}
+  return;
+}
 if (
   isAdmin &&
   (button.hasAttribute("data-delete-student") ||
@@ -4401,6 +4475,7 @@ if (
     }
 
     await loadAdminData();
+    if (deletingStudent) { adminLearnerDashboard=null; page="adminStudents"; }
     render();
     toast(`${deletingStudent ? "Student" : "Course"} deleted.`);
   } catch (error) {
@@ -4458,9 +4533,9 @@ if (
           adminLearnerDashboardError = null;
           navigate("studentDetail");
           try {
-            adminLearnerDashboard = await apiJson(
-              `/api/admin/students/${Number(selectedAdminStudentId)}/dashboard`
-            );
+            const id=Number(selectedAdminStudentId);
+            adminStudentStreaks[id] = await apiJson(`/api/admin/students/${id}/streaks`).catch(()=>null);
+            adminLearnerDashboard = await apiJson(`/api/admin/students/${id}/dashboard`);
           } catch (error) {
             adminLearnerDashboardError = error.message;
           }
@@ -4871,12 +4946,14 @@ if (form.dataset.instructorRelease && isInstructor) {
           const jsonHeaders = { "Content-Type": "application/json" };
           try {
          if (action === "student") {
-  await apiJson("/api/students", {
+  await apiJson("/api/admin/student-onboarding", {
     method: "POST",
     headers: jsonHeaders,
     body: JSON.stringify({
       fullName: String(data.get("fullName") || "").trim(),
-      email: String(data.get("email") || "").trim()
+      email: String(data.get("email") || "").trim(),
+      phoneNumber: String(data.get("phoneNumber") || "").trim(), batchId: data.get("batchId") ? Number(data.get("batchId")) : null,
+      allModules: data.has("allModules"), moduleIds: data.getAll("moduleIds").map(Number)
     })
   });
 } else if (action === "instructor" && isAdmin) {
@@ -4947,7 +5024,9 @@ if (form.dataset.instructorRelease && isInstructor) {
                 body: JSON.stringify({
                   title: String(data.get("title") || "").trim(),
                   instructions: String(data.get("instructions") || "").trim(),
-                  points: Number(data.get("points"))
+                  points: Number(data.get("points")),
+                  ...Object.fromEntries(["questionType","difficulty","evaluationMode","constraintsText","inputFormat","outputFormat","exampleInput1","exampleOutput1","exampleExplanation1","exampleInput2","exampleOutput2","exampleExplanation2","hint","starterCode","mcqOptions"].map(k=>[k,String(data.get(k)||"").trim()])),
+                  correctOption: data.get("correctOption") ? Number(data.get("correctOption")) : null
                 })
               });
             } else if (action === "release") {
@@ -5113,7 +5192,8 @@ if (form.dataset.instructorRelease && isInstructor) {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({
                 status: event.submitter?.value,
-                feedback: String(data.get("feedback") || "").trim()
+                feedback: String(data.get("feedback") || "").trim(),
+                awardedPoints: data.get("awardedPoints") === "" || data.get("awardedPoints") == null ? null : Number(data.get("awardedPoints"))
               })
             });
             if (isAdmin) await loadAdminData();
@@ -5126,6 +5206,13 @@ if (form.dataset.instructorRelease && isInstructor) {
           return;
         }
 
+        if (form.dataset.completeLesson && !staff()) {
+          try {
+            backendStreaks = await apiJson(`/api/progress/lessons/${Number(form.dataset.completeLesson)}/complete`,{method:"POST"});
+            render(); toast("Recording marked complete.");
+          } catch(error) { toast("Could not record completion: "+error.message); }
+          return;
+        }
         if (form.dataset.lessonFeedback && !staff()) {
           const lessonId = Number(form.dataset.lessonFeedback);
           const feedback = String(data.get("feedback") || "").trim();
@@ -5222,15 +5309,17 @@ if (form.dataset.backendAssignment && !staff()) {
   if (!answer) return;
 
   try {
-    await apiJson(`/api/assignments/${assignmentId}/submit`, {
+    const result = await apiJson(`/api/assignments/${assignmentId}/submit`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ answer })
     });
 
     backendSubmissions = await apiJson("/api/assignments/my-submissions");
+    backendProgress=await apiJson("/api/progress/me");
+    backendStreaks=await apiJson("/api/progress/streaks/me").catch(()=>null);
     render();
-    toast("Assignment submitted to the academy.");
+    toast(result.status === "ACCEPTED" ? "Correct. Assignment accepted." : result.status === "NEEDS_CHANGES" ? "Not correct. Try again." : "Assignment submitted for review.");
   } catch (error) {
     toast("Submission failed: " + error.message);
   }
@@ -5429,6 +5518,7 @@ if (form.dataset.backendAssignment && !staff()) {
             ]);
 
             backendProgress = progressData;
+            backendStreaks = await apiJson("/api/progress/streaks/me").catch(()=>null);
             backendAssignments = assignmentData;
             backendSubmissions = submissionData;
             backendLessonAccess = lessonAccessData;
