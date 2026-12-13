@@ -2418,6 +2418,15 @@ input:focus-visible { outline: 3px solid #77A7F2; outline-offset: 3px; }
   background-size: cover;
   box-shadow: 0 5px 16px rgba(20, 43, 76, .16);
 }
+/* Official Codrax Academy dashboard logo */
+.dashboard-logo {
+    width: 46px;
+    height: 46px;
+    object-fit: contain;
+    border-radius: 10px;
+    flex-shrink: 0;
+    display: block;
+}
 .account-avatar-large { width: 80px; height: 80px; font-size: 24px; border-radius: 22px; }
 .account-avatar[style*="background-image"] { color: transparent; }
 .account-photo-form { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; margin-bottom: 20px; }
