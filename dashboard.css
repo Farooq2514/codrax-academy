@@ -2418,17 +2418,6 @@ input:focus-visible { outline: 3px solid #77A7F2; outline-offset: 3px; }
   background-size: cover;
   box-shadow: 0 5px 16px rgba(20, 43, 76, .16);
 }
-/* Official Codrax Academy dashboard logo */
-/* Official Codrax Academy Logo */
-
-.dashboard-logo {
-    width: 46px;
-    height: 46px;
-    object-fit: contain;
-    border-radius: 10px;
-    flex-shrink: 0;
-    display: block;
-}
 /* =========================================
    CODRAX ACADEMY - BRANDING
    ========================================= */
@@ -2455,7 +2444,7 @@ input:focus-visible { outline: 3px solid #77A7F2; outline-offset: 3px; }
 :root[data-theme="light"] {
     color-scheme: light;
 
-    --background: #F4F6FA;
+    --background: #EAF0F8;
     --surface: #FFFFFF;
 
     --navy: #0F172A;
@@ -2478,7 +2467,7 @@ input:focus-visible { outline: 3px solid #77A7F2; outline-offset: 3px; }
 }
 
 :root[data-theme="light"] body {
-    background: var(--background);
+    background: radial-gradient(ellipse at top right, #DCE9FC, transparent 55%), var(--background);
     color: var(--text);
 }
 
@@ -2920,3 +2909,44 @@ input:focus-visible { outline: 3px solid #77A7F2; outline-offset: 3px; }
 .module-grant-list { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 6px; margin: 10px 0; }
 .module-grant-list .access-row { padding: 8px; min-width: 0; }
 @media(max-width: 850px) { .admin-access-grid, .module-grant-list { grid-template-columns: 1fr; } }
+
+/* Premium light workspace — scoped to light mode only. */
+:root[data-theme="light"] .admin-metric-grid { gap: 14px; margin: 18px 0; }
+:root[data-theme="light"] .admin-metric-grid > .admin-metric {
+  --metric-accent: #1D4ED8; --metric-tint: #E8F0FF;
+  position: relative; min-width: 0; padding: 16px 18px;
+  background: linear-gradient(135deg, var(--metric-tint), #FFFFFF);
+  border: 1px solid color-mix(in srgb, var(--metric-accent) 18%, white);
+  border-radius: 16px; box-shadow: 0 4px 14px #172B4D09;
+}
+:root[data-theme="light"] .admin-metric-grid > .admin-metric:nth-child(4n+2) { --metric-accent: #047857; --metric-tint: #DCF8EE; }
+:root[data-theme="light"] .admin-metric-grid > .admin-metric:nth-child(4n+3) { --metric-accent: #6D28D9; --metric-tint: #F0E8FF; }
+:root[data-theme="light"] .admin-metric-grid > .admin-metric:nth-child(4n+4) { --metric-accent: #92400E; --metric-tint: #FFF0D5; }
+:root[data-theme="light"] .admin-metric-grid > .admin-metric strong { color: var(--metric-accent); font-size: 30px; margin-top: 5px; }
+:root[data-theme="light"] .admin-metric-grid > .admin-metric span { color: #334155; font-weight: 600; }
+:root[data-theme="light"] .overview-widget { border-radius: 18px; box-shadow: 0 6px 22px #172B4D0C; }
+:root[data-theme="light"] .overview-widget-head .kicker { color: #2563EB; }
+:root[data-theme="light"] .overview-bar-chart { background: repeating-linear-gradient(to top, transparent 0 29px, #E8EDF5 29px 30px); }
+:root[data-theme="light"] .overview-donut { background: conic-gradient(#2563EB 0 var(--submitted), #E1E9F5 var(--submitted) 100%); }
+:root[data-theme="light"] .topbar { box-shadow: 0 3px 14px #172B4D08; }
+:root[data-theme="light"] .subnav button { padding: 9px 13px; border: 0; border-radius: 22px; }
+:root[data-theme="light"] .subnav button.active { background: #2563EB; color: white; }
+:root[data-theme="light"] .subnav { gap: 8px; padding: 10px 24px; }
+@media (min-width: 1101px) {
+  :root[data-theme="light"] body { padding-left: 0; }
+  :root[data-theme="light"] .academy-sidebar { display: none; }
+  :root[data-theme="light"] .topbar > .brand { display: flex; }
+  :root[data-theme="light"] #menu-open { display: inline-grid; }
+  :root[data-theme="light"] .subnav { display: flex; }
+  :root[data-theme="light"] main { max-width: 1440px; padding: 24px 28px 100px; }
+}
+@media (max-width: 768px) {
+  :root[data-theme="light"] .admin-metric-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
+  :root[data-theme="light"] .admin-metric-grid > .admin-metric { padding: 13px; }
+  :root[data-theme="light"] .overview-chart-grid { grid-template-columns: minmax(0,1fr); }
+  .overview-donut-wrap { flex-wrap: wrap; }
+  .overview-legend { min-width: 120px; }
+  .student-lesson-row { grid-template-columns: 55px minmax(0,1fr); }
+  .student-lesson-metric { text-align: left; }
+  .admin-access-grid, .module-grant-list { grid-template-columns: minmax(0,1fr); }
+}
