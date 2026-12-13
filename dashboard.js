@@ -3940,7 +3940,7 @@ function adminAttendancePage() {
 
       desktopSidebar.innerHTML = `
         <div class="brand sidebar-brand">
-          <span class="logo">&lt;/&gt;</span>
+         <img src="./images/logo.png" alt="Codrax Academy Logo" class="dashboard-logo" width="46" height="46"> 
           <div><b>CODRAX</b><small>ACADEMY</small></div>
         </div>
 

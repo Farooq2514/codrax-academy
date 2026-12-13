@@ -2429,6 +2429,481 @@ input:focus-visible { outline: 3px solid #77A7F2; outline-offset: 3px; }
     flex-shrink: 0;
     display: block;
 }
+/* =========================================
+   CODRAX ACADEMY - BRANDING
+   ========================================= */
+
+.dashboard-logo {
+    display: block;
+    width: 46px;
+    height: 46px;
+    object-fit: contain;
+    border-radius: 10px;
+    flex-shrink: 0;
+}
+
+.sidebar-brand .dashboard-logo {
+    width: 48px;
+    height: 48px;
+}
+
+
+/* =========================================
+   PROFESSIONAL LIGHT THEME
+   ========================================= */
+
+:root[data-theme="light"] {
+    color-scheme: light;
+
+    --background: #F4F6FA;
+    --surface: #FFFFFF;
+
+    --navy: #0F172A;
+    --text: #334155;
+    --muted: #64748B;
+
+    --blue: #2563EB;
+    --blue-dark: #1D4ED8;
+    --blue-soft: #EFF6FF;
+
+    --line: #E2E8F0;
+
+    --green: #047857;
+    --green-soft: #ECFDF5;
+
+    --amber: #92400E;
+    --amber-soft: #FFFBEB;
+
+    --shadow: 0 4px 16px rgba(15, 23, 42, 0.05);
+}
+
+:root[data-theme="light"] body {
+    background: var(--background);
+    color: var(--text);
+}
+
+/* Navigation */
+
+:root[data-theme="light"] .academy-sidebar,
+:root[data-theme="light"] .topbar,
+:root[data-theme="light"] .subnav,
+:root[data-theme="light"] .drawer {
+    background: #FFFFFF;
+    color: var(--text);
+    border-color: var(--line);
+}
+
+:root[data-theme="light"] .brand,
+:root[data-theme="light"] .brand b {
+    color: #0F172A;
+}
+
+:root[data-theme="light"] .brand small,
+:root[data-theme="light"] .sidebar-caption,
+:root[data-theme="light"] .sidebar-bottom,
+:root[data-theme="light"] .sidebar-bottom p,
+:root[data-theme="light"] .course-state,
+:root[data-theme="light"] .course-state small {
+    color: var(--muted);
+}
+
+:root[data-theme="light"] .academy-sidebar > button,
+:root[data-theme="light"] .subnav button,
+:root[data-theme="light"] .topbar .icon-btn {
+    color: #475569;
+}
+
+:root[data-theme="light"] .academy-sidebar > button.active,
+:root[data-theme="light"] .academy-sidebar > button:hover {
+    background: #EFF6FF;
+    color: #1D4ED8;
+}
+
+:root[data-theme="light"] .subnav button.active {
+    color: #2563EB;
+    border-bottom-color: #2563EB;
+}
+
+/* Header buttons */
+
+:root[data-theme="light"] .topbar .top-chip {
+    background: #FFFFFF;
+    color: #334155;
+    border: 1px solid #E2E8F0;
+}
+
+:root[data-theme="light"] .topbar .top-chip:hover,
+:root[data-theme="light"] .topbar .icon-btn:hover {
+    background: #EFF6FF;
+    color: #2563EB;
+}
+
+:root[data-theme="light"] .topbar .streak-chip {
+    background: #FFF7ED;
+    color: #9A3412;
+    border-color: #FED7AA;
+}
+
+:root[data-theme="light"] .topbar .streak-chip .ui-icon {
+    color: #C2410C;
+}
+
+:root[data-theme="light"] .active-status {
+    color: #047857;
+}
+
+:root[data-theme="light"] .demo-note {
+    background: #F8FAFC;
+    color: #64748B;
+    border-color: #E2E8F0;
+}
+
+/* Dashboard cards */
+
+:root[data-theme="light"] .panel,
+:root[data-theme="light"] .stat-box,
+:root[data-theme="light"] .admin-metric,
+:root[data-theme="light"] .admin-session-card,
+:root[data-theme="light"] .student-performance-card,
+:root[data-theme="light"] .student-profile-card,
+:root[data-theme="light"] .curriculum-module,
+:root[data-theme="light"] .student-upcoming-panel,
+:root[data-theme="light"] .student-performance-aside {
+    background: #FFFFFF;
+    border: 1px solid #E2E8F0;
+    box-shadow: var(--shadow);
+}
+
+:root[data-theme="light"] .btn {
+    background: #2563EB;
+    color: #FFFFFF;
+}
+
+:root[data-theme="light"] .btn:hover {
+    background: #1D4ED8;
+}
+
+:root[data-theme="light"] .btn.light {
+    background: #EFF6FF;
+    color: #1D4ED8;
+}
+
+:root[data-theme="light"] .btn.gray {
+    background: #F1F5F9;
+    color: #334155;
+}
+
+/* Forms */
+
+:root[data-theme="light"] input,
+:root[data-theme="light"] textarea,
+:root[data-theme="light"] select {
+    background: #FFFFFF;
+    color: #0F172A;
+    border-color: #CBD5E1;
+}
+
+:root[data-theme="light"] input:focus,
+:root[data-theme="light"] textarea:focus,
+:root[data-theme="light"] select:focus {
+    border-color: #2563EB;
+    outline: 2px solid #BFDBFE;
+}
+
+
+/* =========================================
+   RESPONSIVE DASHBOARD
+   ========================================= */
+
+#main,
+#screen {
+    min-width: 0;
+    max-width: 100%;
+}
+
+#screen {
+    overflow-wrap: anywhere;
+}
+
+#screen img,
+#screen video,
+#screen iframe {
+    max-width: 100%;
+}
+
+.admin-table-wrap {
+    width: 100%;
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+}
+
+#screen pre {
+    max-width: 100%;
+    overflow-x: auto;
+}
+
+
+/* TABLETS AND MOBILE */
+
+@media (max-width: 1100px) {
+
+    body {
+        padding-left: 0;
+    }
+
+    .academy-sidebar {
+        display: none;
+    }
+
+    #menu-open {
+        display: inline-grid;
+        width: 44px;
+        height: 44px;
+    }
+
+    .topbar > .brand {
+        display: flex;
+    }
+
+    .topbar {
+        padding: 12px 16px;
+        gap: 10px;
+        flex-wrap: wrap;
+    }
+
+    #logout-button,
+    #theme-toggle {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 44px;
+    }
+
+    .subnav {
+        display: flex;
+        max-width: 100%;
+        overflow-x: auto;
+        white-space: nowrap;
+        scrollbar-width: thin;
+    }
+
+    .subnav button {
+        min-height: 44px;
+    }
+
+    .drawer {
+        width: min(320px, 88vw);
+        max-width: 100%;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    .menu-link {
+        min-height: 44px;
+    }
+}
+
+
+/* MOBILE PHONES */
+
+@media (max-width: 768px) {
+
+    main {
+        width: 100%;
+        padding: 18px 14px 100px;
+    }
+
+    .page-title,
+    .workspace-title,
+    .panel-heading,
+    .section-head,
+    .updates-heading {
+        flex-wrap: wrap;
+    }
+
+    .page-title h1,
+    .workspace-title h1 {
+        font-size: 24px;
+    }
+
+    .dashboard-logo,
+    .sidebar-brand .dashboard-logo {
+        width: 40px;
+        height: 40px;
+    }
+
+    .topbar .brand {
+        flex: 1;
+        min-width: 0;
+    }
+
+    .topbar .brand b {
+        font-size: 17px;
+    }
+
+    .topbar .brand small {
+        font-size: 8px;
+        letter-spacing: 2px;
+    }
+
+    .topbar .top-spacer {
+        display: none;
+    }
+
+    #logout-button,
+    #theme-toggle {
+        flex-shrink: 0;
+    }
+
+    .header-streaks {
+        order: 5;
+        width: 100%;
+        flex-wrap: wrap;
+    }
+
+    .stat-grid,
+    .quick-grid,
+    .upcoming-grid,
+    .overview-bottom,
+    .overview-chart-grid,
+    .dashboard-overview-widgets,
+    .student-home-grid,
+    .student-curriculum-layout,
+    .student-classroom-layout,
+    .classroom-grid,
+    .admin-access-grid,
+    .admin-session-grid,
+    .form-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .panel,
+    .stat-box,
+    .admin-metric,
+    .student-profile-card {
+        min-width: 0;
+        max-width: 100%;
+    }
+
+    .pad,
+    .lesson-content,
+    .problem {
+        padding: 16px;
+    }
+
+    .actions {
+        flex-wrap: wrap;
+    }
+
+    .btn,
+    .top-chip,
+    .icon-btn {
+        min-height: 44px;
+    }
+
+    input,
+    select,
+    textarea {
+        max-width: 100%;
+        min-width: 0;
+        font-size: 16px;
+    }
+
+    .admin-filters .field,
+    .account-photo-form .field {
+        min-width: 0;
+        width: 100%;
+    }
+
+    .account-photo-form,
+    .admin-filters {
+        flex-wrap: wrap;
+    }
+
+    .chat {
+        right: 12px;
+        bottom: 76px;
+        width: calc(100% - 24px);
+        max-width: 400px;
+        max-height: 75dvh;
+    }
+
+    .chat-log {
+        min-height: 0;
+        overflow-y: auto;
+    }
+
+    .chat-toggle {
+        right: 14px;
+        bottom: 14px;
+    }
+}
+
+
+/* SMALL MOBILE PHONES */
+
+@media (max-width: 480px) {
+
+    main {
+        padding: 14px 10px 95px;
+    }
+
+    .topbar {
+        padding: 10px;
+        gap: 8px;
+    }
+
+    .topbar .brand {
+        flex-basis: calc(100% - 60px);
+    }
+
+    #logout-button,
+    #theme-toggle {
+        flex: 1;
+    }
+
+    .admin-metric-grid,
+    .student-performance-grid,
+    .student-profile-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .student-mini-metrics,
+    .student-performance-detail-grid,
+    .curriculum-summary {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .page-title h1,
+    .workspace-title h1 {
+        font-size: 22px;
+    }
+
+    .panel-heading,
+    .pad {
+        padding: 14px;
+    }
+
+    .student-profile-card,
+    .admin-profile-card {
+        flex-wrap: wrap;
+    }
+
+    .student-profile-card form,
+    .student-profile-address-fields {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .assignment-row > summary {
+        grid-template-columns: minmax(0, 1fr) auto 16px;
+        gap: 6px;
+    }
+
+    .chat {
+        max-height: 70dvh;
+    }
+}
 .account-avatar-large { width: 80px; height: 80px; font-size: 24px; border-radius: 22px; }
 .account-avatar[style*="background-image"] { color: transparent; }
 .account-photo-form { display: flex; gap: 14px; align-items: end; flex-wrap: wrap; margin-bottom: 20px; }
