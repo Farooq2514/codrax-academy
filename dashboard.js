@@ -618,6 +618,7 @@ let adminInstructorModuleGrants = {};
 let adminPendingSubmissions = [];
 let adminDashboardSummary = null;
 let adminBatches = [];
+let adminBatchLoadError = "";
 let adminInstructors = [];
 let adminStudentsCourseId = "";
 let adminCurriculumCourseId = "";
@@ -635,6 +636,9 @@ let adminInstructorDirectoryError = null;
 let adminClassSessionBatchId = "";
 let adminClassSessionInstructors = [];
 let adminStudentProgress = [];
+let javaGraderConfigured = false;
+let dashboardReady = false;
+let dashboardLoadError = "";
 let adminProgressError = null;
 let adminClassSessions = [];
 let adminSupportSessions = [];
@@ -1207,7 +1211,7 @@ function canAccessResource(studentId, lessonId, resource) {
         let tabContent = sessionContent;
         if (studentLessonTab === "assignment") tabContent = `<div class="student-class-tab-body">${backendAssignmentRows(lessonAssignments)}</div>`;
         if (studentLessonTab === "practice") tabContent = `<div class="student-class-tab-body"><h2>Additional problems</h2><p class="muted">Optional practice will appear here when published for this lesson.</p></div>`;
-        if (studentLessonTab === "feedback") tabContent = `<div class="student-class-tab-body"><h2>Class feedback</h2><form data-lesson-feedback="${esc(lesson?.lessonId || "")}"><label class="field">Tell us what helped and where you need support<textarea name="feedback" maxlength="2000" required>${esc(backendLessonFeedback.find(item => Number(item.lessonId) === Number(lesson?.lessonId))?.feedback || "")}</textarea></label><button class="btn" type="submit">Save feedback</button></form></div>`;
+        if (studentLessonTab === "feedback") tabContent = `<div class="student-class-tab-body"><h2>Rate completed classes</h2>${classReviewEditor(lesson?.lessonId)}<h2>Lesson feedback</h2><form data-lesson-feedback="${esc(lesson?.lessonId || "")}"><label class="field">Tell us what helped and where you need support<textarea name="feedback" maxlength="2000" required>${esc(backendLessonFeedback.find(item => Number(item.lessonId) === Number(lesson?.lessonId))?.feedback || "")}</textarea></label><button class="btn" type="submit">Save feedback</button></form></div>`;
         return `<div class="student-classroom-heading"><div><span class="curriculum-kicker">CLASSROOM</span><h1>${esc(lesson?.title || lesson?.lessonTitle || "Your classes")}</h1><p>${esc(session?.courseName || lesson?.courseName || "Your enrolled course")} · ${esc(session?.batchName || "Batch schedule")}</p></div><div class="student-classroom-summary"><span>${attendance?.status === "PRESENT" ? "✓" : "◷"}</span><small>CLASS ATTENDANCE</small><strong>${attendance?.status || (session?.status === "COMPLETED" ? "Awaiting record" : "Upcoming")}</strong></div></div>
           <div class="student-classroom-layout"><aside class="student-recording-rail"><h2>Sessions</h2>${lessons.map(item => `<button type="button" class="student-recording-nav ${String(item.lessonId) === String(lesson?.lessonId) ? "active" : ""}" data-student-open-lesson="${esc(item.lessonId)}"><span>${icon("play")}</span><span><strong>${esc(item.title || item.lessonTitle || "Class")}</strong><small>${esc(item.courseName || "Course")}</small></span></button>`).join("") || '<p class="empty">No sessions are available yet.</p>'}</aside>
           <section class="student-classroom-main"><div class="student-classroom-tabs" role="tablist" aria-label="Lesson sections">${[["session", "Session"], ["assignment", "Assignment"], ["practice", "Additional problems"], ["feedback", "Feedback"]].map(([id, label]) => `<button type="button" role="tab" data-student-tab="${id}" class="${studentLessonTab === id ? "active" : ""}" aria-selected="${studentLessonTab === id}">${label}${id === "assignment" ? ` <small>${lessonAssignments.length}</small>` : ""}</button>`).join("")}</div>${tabContent}</section></div>`;
@@ -1846,7 +1850,7 @@ function instructorAssignments() {
       <p>${esc(item.lessonTitle || "Lesson")}</p>
       <p>${esc(item.instructions || "")}</p>
 
-      <small class="muted">Assignment releases are managed by the academy administrator.</small>
+      ${instructorReleaseEditor(item)}
           ${(item.released || (instructorAssignmentStatuses[item.id] || []).length) ? `
   <h3>Student submissions</h3>
   ${(instructorAssignmentStatuses[item.id] || []).length
@@ -2920,7 +2924,7 @@ function adminPerformance() {
   return `
     <div class="workspace-title">
       <div><h1>Student performance</h1><p>Compare learner progress by course and batch. Select a learner to see their course details.</p></div>
-      <button class="btn light" type="button" data-admin-refresh>Refresh</button>
+      <div class="actions"><button class="btn light" type="button" data-admin-refresh>Refresh</button><button class="btn" type="button" data-performance-export ${adminProgressError||!filtered.length?"disabled":""}>Export CSV</button></div>
     </div>
     <div class="admin-filters">
       <label class="field">Course<select id="admin-performance-course"><option value="">All courses</option>${adminOptions(activeCurriculumCourses(), "id", course => course.name, adminPerformanceCourseId)}</select></label>
@@ -3129,6 +3133,7 @@ function adminClassroom() {
           <p><strong>Batch:</strong> ${esc(item.batchName)}</p>
           <p><strong>Instructor:</strong> ${esc(item.instructorEmail)}</p>
           <p><strong>Time:</strong> ${esc(item.startsAt)} · ${esc(item.timeZone)}</p>
+          ${item.status==="COMPLETED"?adminReviewPanel(item):""}
           ${item.status === "UPCOMING" ? `<button class="btn gray" type="button" data-delete-class-session="${esc(item.id)}">Delete upcoming class</button>` : ""}
         </article>
       `).join("") || '<p class="empty">No classes match this status and filter.</p>'}
@@ -3149,6 +3154,31 @@ function adminClassroom() {
   `;
 }
 
+const instructorReleaseTargets = {};
+const adminClassReviewRows = {};
+let myClassReviews = [];
+function directoryEditForm(kind, person) {
+  return `<details class="admin-subsection"><summary>Edit name / email</summary><form data-directory-edit="${kind}" data-id="${esc(person.id)}"><label class="field">Full name<input name="fullName" required maxlength="${kind==="students"?100:120}" value="${esc(person.fullName||person.name||"")}"></label><label class="field">Login email<input type="email" name="email" required maxlength="150" value="${esc(person.email)}"></label><p class="muted">Changing email signs the account out; send a new setup email if needed.</p><button class="btn">Save details</button></form></details>`;
+}
+function studentBatchEditor(student) {
+  const rows=(adminStudentEnrollments[student.id]||[]).filter(e=>String(e.courseId)===String(mainCurriculumCourse()?.id));
+  return `<details class="admin-subsection"><summary>Assign / change batch</summary>${rows.map(e=>`<form data-directory-student-batch="${esc(e.id)}"><p>Current: ${esc(e.batchName||"Not assigned")}</p><label class="field">Batch<select name="batchId" required><option value="">Choose a batch</option>${adminOptions(activeCurriculumBatches(),"id",b=>b.name,e.batchId)}</select></label><button class="btn">Save batch</button></form>`).join("")||'<p class="muted">Grant curriculum modules to enrol this student first.</p>'}${!activeCurriculumBatches().length?'<p class="muted">Create a batch in Batches first.</p>':""}</details>`;
+}
+function instructorBatchEditor(instructor, assigned) {
+ return `<details class="admin-subsection"><summary>Assign / change batch</summary><form data-directory-instructor-batch="${esc(instructor.id)}"><label class="field">Current batch to replace (optional)<select name="oldBatchId"><option value="">Keep existing batches</option>${adminOptions(assigned,"batchId",b=>b.batchName)}</select></label><label class="field">New batch<select name="batchId" required><option value="">Choose a batch</option>${adminOptions(activeCurriculumBatches(),"id",b=>b.name)}</select></label><button class="btn">Save batch</button><p class="muted">Historical classes are protected. Add a new batch if the prior one contains classes.</p></form></details>`;
+}
+function instructorReleaseEditor(item) {
+ const rows=instructorReleaseTargets[item.id];
+ return `<details class="admin-subsection" ${rows?"open":""}><summary>Release to assigned batches / students</summary><button type="button" class="btn light" data-instructor-release-load="${esc(item.id)}">Load / refresh recipients</button>${rows?["batch","student"].map(kind=>{const options=rows[kind==="batch"?"batches":"students"]||[];return `<form data-instructor-target-release="${kind}" data-id="${esc(item.id)}"><label class="field">${kind==="batch"?"Batch":"Individual student"}<select name="targetId" required><option value="">Choose recipient</option>${adminOptions(options,"id",r=>r.name+(r.email?" · "+r.email:"")+(Number(r.released)?" · Released":""))}</select></label><div class="actions"><button class="btn" name="release" value="true">Release</button><button class="btn light" name="release" value="false">Remove target release</button></div></form>`;}).join(""):""}</details>`;
+}
+function classReviewEditor(lessonId) {
+ const sessions=backendClassSessions.filter(s=>String(s.lessonId)===String(lessonId)&&s.status==="COMPLETED");
+ return sessions.map(s=>{const review=myClassReviews.find(r=>String(r.sessionId)===String(s.id));return `<form class="admin-subsection" data-class-review="${esc(s.id)}"><strong>${esc(s.batchName)} · ${esc(sessionDateTime(s))}</strong><label class="field">Rate this class<select name="rating" required><option value="">Choose rating</option>${[5,4,3,2,1].map(n=>`<option value="${n}" ${Number(review?.rating)===n?"selected":""}>${n} / 5</option>`).join("")}</select></label><label class="field">Review (optional)<textarea name="comment" maxlength="2000">${esc(review?.comment||"")}</textarea></label><button class="btn">Save class review</button></form>`;}).join("")||'<p class="muted">Class ratings open after a scheduled class ends.</p>';
+}
+function adminReviewPanel(session) {
+ const rows=adminClassReviewRows[session.id];
+ return `<details class="admin-subsection" ${rows?"open":""}><summary>Class ratings and reviews</summary><button type="button" class="btn light" data-admin-class-reviews="${esc(session.id)}">Load / refresh reviews</button>${rows?`<p><strong>${rows.length?(rows.reduce((a,r)=>a+Number(r.rating),0)/rows.length).toFixed(1)+" / 5":"No ratings yet"}</strong> · ${rows.length} reviews</p>${rows.map(r=>`<p><strong>${esc(r.studentName)} · ${esc(r.rating)}/5</strong><br>${esc(r.comment)}</p>`).join("")}`:""}</details>`;
+}
 function mainCurriculumCourse() { return adminCourses.find(c => String(c.code).toUpperCase() === "CODRAX_CURRICULUM"); }
 function activeCurriculumCourses(){ const course=mainCurriculumCourse(); return course?[course]:[]; }
 function activeCurriculumBatches(){ const id=mainCurriculumCourse()?.id; return adminBatches.filter(b=>id!=null&&String(b.courseId)===String(id)); }
@@ -3200,11 +3230,13 @@ function questionEditor(lessonId) {
   <div class="question-form-grid"><label class="field">Question type<select name="questionType"><option>CODING</option><option>MCQ</option><option>THEORY</option><option>PROJECT</option></select></label>
   <label class="field">Difficulty<select name="difficulty"><option>EASY</option><option>MEDIUM</option><option>HARD</option></select></label>
   <label class="field">Marks<input name="points" type="number" min="1" max="100" value="10" required></label>
-  <label class="field">Evaluation<select name="evaluationMode"><option value="MANUAL">Manual review</option><option value="AUTOMATIC" disabled>Automatic (MCQ only)</option></select></label></div>
+  <label class="field">Evaluation<select name="evaluationMode"><option value="MANUAL">Manual review</option><option value="AUTOMATIC" ${javaGraderConfigured?"":"disabled"}>Automatic (MCQ / configured Java judge)</option></select></label></div>
   <label class="field">Problem statement<textarea name="instructions" required maxlength="10000"></textarea></label>
   <div class="question-coding-fields">${field("constraintsText","Constraints","1 ≤ N ≤ 100000")}<div class="question-form-grid">${field("inputFormat","Input format")}${field("outputFormat","Output format")}</div>
   ${[1,2].map(i=>`<fieldset class="question-example"><legend>Example ${i}</legend><div class="question-form-grid">${field("exampleInput"+i,"Sample input")}${field("exampleOutput"+i,"Expected output")}</div>${field("exampleExplanation"+i,"Explanation")}</fieldset>`).join("")}
-  ${field("starterCode","Starter code (optional)")}</div>
+  ${field("starterCode","Starter code (optional)")}
+  <fieldset class="question-example" data-java-tests hidden><legend>Private Java test cases</legend><p class="muted">Students cannot see these cases. Submit a complete Java class Main. Add up to 3 cases; check each case to include it.</p>
+  ${[1,2,3].map(i=>`<div><label><input type="checkbox" name="useTest" value="${i}" ${i===1?"checked":""}> Test ${i}</label><div class="question-form-grid">${field("testInput"+i,"Private input")}${field("testOutput"+i,"Private expected output")}</div></div>`).join("")}</fieldset></div>
   <div class="question-mcq-fields" hidden>${field("mcqOptions","Answer options (one per line)") }<label class="field">Correct option number (for automatic grading)<input type="number" min="1" max="6" name="correctOption" placeholder="1"></label></div>
   ${field("hint","Hint (optional)")}<button class="btn">Save question</button></form>`;
 }
@@ -3214,17 +3246,21 @@ function studentOnboardingForm() {
   return `<details class="panel pad admin-subsection"><summary><strong>Add student</strong></summary><form data-admin-action="student" class="question-editor">
     <div class="question-form-grid"><label class="field">Full name<input name="fullName" required maxlength="100"></label><label class="field">Email<input name="email" type="email" required maxlength="150"></label><label class="field">Mobile number<input name="phoneNumber" type="tel" maxlength="30"></label><label class="field">Course<input value="${esc(course?.name || "Codrax curriculum")}" readonly></label><label class="field">Batch<select name="batchId"><option value="">Assign later</option>${adminOptions(batches,"id",b=>b.name)}</select></label></div>
     <fieldset class="module-choice"><legend>Module access</legend><label><input type="checkbox" name="allModules" data-onboarding-all> Give access to all modules</label><div class="module-choice-grid">${adminGrantableModules.map(m=>`<label><input type="checkbox" name="moduleIds" value="${esc(m.id)}"> ${esc(m.moduleOrder)}. ${esc(m.name)}</label>`).join("")}</div></fieldset>
-    <p class="muted">A password setup link is sent using the existing academy mail configuration.</p><button class="btn" ${!course||!adminGrantableModules.length?"disabled":""}>Create student and grant access</button></form></details>`;
+    <p class="muted">If email delivery fails, the account and module access are still saved. Resend from the student card.</p><label><input name="sendSetup" type="checkbox" checked> Send setup email after creation</label><button class="btn" ${!course||!adminGrantableModules.length?"disabled":""}>Create student and grant access</button></form></details>`;
 }
 document.addEventListener("change", event => {
   const el=event.target, form=el.closest("form");
   if (!form) return;
   if (el.matches("[data-onboarding-all]")) form.querySelectorAll('[name="moduleIds"]').forEach(x=>{x.checked=el.checked;x.disabled=el.checked;});
-  if (el.name==="questionType" && form.matches(".question-editor")) {
-    const mcq=el.value==="MCQ"; form.querySelector(".question-mcq-fields").hidden=!mcq;
-    form.querySelector(".question-coding-fields").hidden=el.value!=="CODING";
-    const mode=form.elements.evaluationMode; mode.querySelector('[value="AUTOMATIC"]').disabled=!mcq;
-    if (!mcq) mode.value="MANUAL";
+  if ((el.name==="questionType" || el.name==="evaluationMode") && form.matches(".question-editor") && form.elements.questionType) {
+    const type=form.elements.questionType.value, mcq=type==="MCQ", coding=type==="CODING";
+    form.querySelector(".question-mcq-fields").hidden=!mcq;
+    form.querySelector(".question-coding-fields").hidden=!coding;
+    const mode=form.elements.evaluationMode;
+    const allowed=mcq || (coding && javaGraderConfigured);
+    mode.querySelector('[value="AUTOMATIC"]').disabled=!allowed;
+    if(!allowed) mode.value="MANUAL";
+    form.querySelector("[data-java-tests]").hidden=!(coding && mode.value==="AUTOMATIC");
   }
 });
 function adminAssignmentsPage() {
@@ -3320,6 +3356,7 @@ function adminSupportSessionsPage() {
 }
 
       async function loadAdminData() {
+        javaGraderConfigured = (await apiJson("/api/admin/grader").catch(()=>({configured:false}))).configured === true;
         const [students, courses, instructors, supportRequests, pendingSubmissions] =
           await Promise.all([
             apiJson("/api/students"),
@@ -3391,7 +3428,8 @@ function adminSupportSessionsPage() {
         adminClassSessions = Array.isArray(classSessions) ? classSessions : [];
         adminSupportSessions = Array.isArray(supportSessions) ? supportSessions : [];
 
-        const batchGroups = await Promise.all(courses.map(async course => {
+        adminBatchLoadError="";
+        const batchGroups = await Promise.all(activeCurriculumCourses().map(async course => {
           try {
             const rows = await apiJson(`/api/batches/course/${course.id}`);
             return (Array.isArray(rows) ? rows : []).map(batch => ({
@@ -3399,7 +3437,8 @@ function adminSupportSessionsPage() {
               courseId: batch.courseId ?? course.id,
               courseName: batch.courseName ?? course.name
             }));
-          } catch {
+          } catch(error) {
+            adminBatchLoadError=error.message;
             return [];
           }
         }));
@@ -3408,7 +3447,7 @@ function adminSupportSessionsPage() {
 adminInstructorCoursesById = {};
 adminInstructorBatchRows = [];
 adminInstructorDirectoryError = null;
-        const moduleGroups = await Promise.all(courses.map(async course => {
+        const moduleGroups = await Promise.all(activeCurriculumCourses().map(async course => {
           try {
             return await apiJson(`/api/modules/course/${course.id}`);
           } catch {
@@ -3631,7 +3670,7 @@ function adminStudentsPage() {
           <article class="student-performance-card">
             ${accountAvatar(student.email, student.fullName)}
             <h3>${esc(student.fullName)}</h3>
-            <p class="student-meta">${esc(student.email)}</p>
+            <p class="student-meta">${esc(student.email)}</p>${directoryEditForm("students",student)}${studentBatchEditor(student)}
 
             ${adminProgressError
               ? `<p class="muted">Progress unavailable. ${(adminStudentEnrollments[student.id]||[]).map(e=>esc(e.courseName)+" · "+esc(e.batchName||"Batch not assigned")).join(" / ")||"No enrollment found"}.</p>`
@@ -3758,7 +3797,8 @@ function adminInstructorsPage() {
     return (
       (!adminInstructorsCourseId || courses.some(row =>
         String(row.courseId) === String(adminInstructorsCourseId)
-      ) || assignedBatches.some(row=>String(row.courseId)===String(adminInstructorsCourseId))) &&
+      ) || assignedBatches.some(row=>String(row.courseId)===String(adminInstructorsCourseId)) ||
+      (String(mainCurriculumCourse()?.id)===String(adminInstructorsCourseId) && (adminInstructorModuleGrants[instructor.id]||[]).length>0)) &&
       (!adminInstructorsBatchId || assignedBatches.some(row =>
         String(row.batchId) === String(adminInstructorsBatchId)
       ))
@@ -3769,7 +3809,7 @@ function adminInstructorsPage() {
     <div class="workspace-title">
       <div>
         <h1>Instructors</h1>
-        <p>Course and batch assignments.</p><details><summary>Add instructor</summary><form data-admin-action="instructor"><label class="field">Email<input name="email" type="email" required></label><button class="btn">Create instructor</button></form></details>
+        <p>Course and batch assignments.</p><details><summary>Add instructor</summary><form data-admin-action="instructor"><label class="field">Full name<input name="fullName" required maxlength="120"></label><label class="field">Email<input name="email" type="email" required maxlength="150"></label><label><input type="checkbox" name="sendSetup" checked> Send setup email after creation</label><button class="btn">Create instructor</button></form></details>
       </div>
     </div>
 
@@ -3831,6 +3871,7 @@ function adminInstructorsPage() {
                     ${esc(instructor.email)}
                   </p>
 
+                  ${directoryEditForm("instructors",instructor)}${instructorBatchEditor(instructor,assignedBatches)}
                   <p><strong>Courses:</strong></p>
 
                   ${courses.length
@@ -3868,6 +3909,8 @@ function adminInstructorsPage() {
                   <button class="btn light" type="button" data-instructor-preview="${esc(instructor.id)}">
                     View instructor workspace
                   </button>
+                  <div class="actions"><button class="btn light" type="button" data-instructor-setup-email="${esc(instructor.id)}">Send / resend setup email</button>
+                  <button class="btn light" type="button" data-instructor-set-password="${esc(instructor.id)}">Set password (test / recovery)</button></div>
                   <button class="btn gray"
                           type="button"
                           data-delete-instructor="${esc(instructor.id)}">
@@ -3929,17 +3972,17 @@ function adminBatchesPage() {
                 <h3>Create a course batch</h3>
                 <form data-admin-action="batch">
                   <label class="field">Course<select name="courseId" required>${adminOptions(courses, "id", course => course.name)}</select></label>
-                  <label class="field">Batch name<input name="name" required maxlength="120" placeholder="Java Batch A"></label>
-                  <label class="field">Batch code<input name="code" required maxlength="50" placeholder="JAVA-A"></label>
+                  <label class="field">Batch name<input name="name" required maxlength="100" placeholder="Morning Batch"></label>
+                  <label class="field">Batch code<input name="code" required maxlength="40" placeholder="MORNING-01"></label>
                   <button class="btn" type="submit">Create batch</button>
                 </form>
               </section>
               <section class="panel pad">
                 <h3>Assign instructor to batch</h3>
                 <form data-admin-action="batch-instructor">
-                  <label class="field">Batch<select name="batchId" id="admin-instructor-batch" required>${adminOptions(batches, "id", batch => `${batch.name} · ${batch.courseName || "Course"}`)}</select></label>
+                  <label class="field">Batch<select name="batchId" id="admin-instructor-batch" required><option value="">${batches.length?"Choose batch":"Create a batch first"}</option>${adminOptions(batches, "id", batch => `${batch.name} · ${batch.courseName || "Course"}`)}</select></label>
                   <label class="field">Instructor<select name="instructorId" required><option value="">Choose an instructor</option>${adminOptions(adminInstructors, "id", instructor => instructor.email)}</select></label>
-                  <button class="btn" type="submit">Assign instructor</button>
+                  <button class="btn" type="submit" ${batches.length?"":"disabled"}>Assign instructor</button>
                 </form>
                 <button class="btn light" type="button" data-load-batch-instructors>View assigned instructors</button>
                 <div id="admin-batch-instructor-list" class="admin-subsection">
@@ -3948,7 +3991,8 @@ function adminBatchesPage() {
               </section>
               <section class="panel pad">
                 <h3>Existing batches</h3>
-                ${batches.map(batch => `<div class="access-row"><div><strong>${esc(batch.name)}</strong><small>${esc(batch.courseName || "Course")}</small></div><button class="btn gray" type="button" data-delete-batch="${esc(batch.id)}">Delete batch</button></div>`).join("") || '<p class="empty">No batches yet.</p>'}
+                ${adminBatchLoadError?`<p class="empty">Could not load batches: ${esc(adminBatchLoadError)}</p>`:""}
+                ${batches.map(batch => `<div class="admin-subsection"><div class="access-row"><div><strong>${esc(batch.name)}</strong><small>${esc(batch.code)} · ${esc(batch.courseName||"Course")}</small></div><button class="btn gray" type="button" data-delete-batch="${esc(batch.id)}">Delete batch</button></div><details><summary>Edit batch</summary><form data-directory-edit-batch="${esc(batch.id)}"><label class="field">Name<input name="name" maxlength="100" required value="${esc(batch.name)}"></label><label class="field">Code<input name="code" maxlength="40" required value="${esc(batch.code)}"></label><button class="btn">Save batch details</button></form></details></div>`).join("") || '<p class="empty">No batches yet.</p>'}
               </section>
               
             </div>
@@ -3991,11 +4035,7 @@ function adminAttendancePage() {
 
       desktopSidebar.innerHTML = `
        <div class="brand sidebar-brand">
-    <img src="https://codraxacademy.com/images/logo.png"
-         alt="Codrax Academy Logo"
-         class="dashboard-logo"
-         width="46"
-         height="46">
+    <span class="logo">&lt;/&gt;</span>
     <div>
         <b>CODRAX</b>
         <small>ACADEMY</small>
@@ -4007,6 +4047,7 @@ function adminAttendancePage() {
         <button data-page="classroom">${icon("play")} Classroom</button>
         <button data-page="curriculum">${icon("book")} Courses &amp; curriculum</button>
         <button data-page="assignments">${icon("check")} Assignments</button>
+        <button data-page="activity">${icon("calendar")} Activity & reminders</button>
         ${isAdmin ? `
   <div class="sidebar-caption">ACADEMY DIRECTORY</div>
   <button data-page="adminStudents">${icon("user")} Students</button>
@@ -4035,6 +4076,19 @@ function adminAttendancePage() {
 
       document.body.prepend(desktopSidebar);
 
+      function activityPage() {
+        const sessions=(isAdmin?adminClassSessions:isInstructor?instructorClassSessions:backendClassSessions).filter(s=>s.status==="UPCOMING"||s.status==="LIVE");
+        const cards=[];
+        if(isStudent){
+          backendAssignments.filter(a=>!backendSubmissions.some(s=>String(s.assignmentId)===String(a.id))).forEach(a=>cards.push({title:a.title,detail:"Assignment ready for submission",page:"assignments"}));
+          backendSubmissions.filter(r=>r.status!=="SUBMITTED").forEach(r=>cards.push({title:r.assignmentTitle,detail:r.status==="ACCEPTED"?"Accepted"+(r.awardedPoints!=null?` · ${r.awardedPoints}/${r.maxPoints} marks`:""):"Needs changes",page:"assignments"}));
+        } else {
+          const pending=isAdmin?adminPendingSubmissions:instructorPendingSubmissions;
+          if(pending.length)cards.push({title:`${pending.length} submissions awaiting evaluation`,detail:"Review work and provide feedback",page:"assignments"});
+        }
+        sessions.forEach(x=>cards.push({title:x.lessonTitle,detail:`${x.status==="LIVE"?"Live now":"Upcoming"} · ${sessionDateTime(x)}`,page:"classroom"}));
+        return `<div class="workspace-title"><div><h1>Activity & reminders</h1><p>Current assignments, reviews and scheduled classes from your academy records.</p></div><button class="btn light" data-refresh-activity>Refresh</button></div><div class="student-performance-grid">${cards.slice(0,100).map(c=>`<article class="student-performance-card"><h3>${esc(c.title)}</h3><p>${esc(c.detail)}</p><button class="btn light" data-page="${esc(c.page)}">Open</button></article>`).join("")||'<p class="empty">No current reminders.</p>'}</div>`;
+      }
       function render() {
         if (
   isAdmin &&
@@ -4064,11 +4118,15 @@ document.querySelectorAll("[data-admin-only]").forEach(element => {
           ? Number(problemStreak) : "—";
        $(".header-streaks").hidden = !isStudent;
 
-        $("#header-batch").textContent = user().batch
-          ? batches[user().batch].name
-          : "All batches";
+        const batchNames = [...new Set((isStudent ? backendEnrollments : isInstructor ? instructorEnrollments : adminBatches).map(b=>b.batchName || (isAdmin?b.name:"")).filter(Boolean))];
+        $("#header-batch").textContent = isAdmin ? "Admin workspace" : batchNames.join(" · ") || "No batch assigned";
+        if (!dashboardReady) {
+          $("#screen").innerHTML = `<section class="panel pad"><h1>${dashboardLoadError?"Dashboard unavailable":"Loading your dashboard…"}</h1>${dashboardLoadError?`<p>${esc(dashboardLoadError)}</p><button class="btn" data-retry-dashboard>Retry</button>`:"<p>Retrieving your account and academy records.</p>"}</section>`;
+          return;
+        }
 
         const screens = {
+          activity: activityPage,
           home: overview,
           classroom: classroomPage,
           curriculum,
@@ -4298,6 +4356,16 @@ if (isAdmin && event.target.id === "admin-instructors-batch") {
       document.addEventListener("click", async event => {
         const button = event.target.closest("button");
         if (!button) return;
+        if(button.hasAttribute("data-retry-dashboard")) { void startDashboard();return; }
+        if(button.hasAttribute("data-refresh-activity")) { void startDashboard();return; }
+        if (button.hasAttribute("data-performance-export") && isAdmin) {
+          if(adminProgressError) return;
+          const rows=adminStudentProgress.filter(item => (!adminPerformanceCourseId || String(item.courseId)===String(adminPerformanceCourseId)) && (!adminPerformanceBatchId || String(item.batchId)===String(adminPerformanceBatchId)));
+          const columns=[["Student","studentName"],["Email","studentEmail"],["Course","courseName"],["Batch","batchName"],["Attendance %","attendancePercent"],["Assignment completion %","assignmentCompletionPercent"],["Accepted","acceptedAssignments"],["Released","releasedAssignments"],["Coding days","problemStreak"],["Class streak","attendanceStreak"]];
+          const cell=v=>{let value=String(v??"");if(/^\s*[=+@-]|^[\t\r\n]/.test(value))value="'"+value;return '"'+value.replaceAll('"','""')+'"';};
+          const csv=[columns.map(c=>cell(c[0])).join(","),...rows.map(r=>columns.map(c=>cell(r[c[1]])).join(","))].join("\r\n");
+          const url=URL.createObjectURL(new Blob(["\ufeff",csv],{type:"text/csv;charset=utf-8"})); const a=document.createElement("a");a.href=url;a.download="Codrax-Student-Performance.csv";document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);toast("Report exported. Keep student information private.");return;
+        }
         if (isAdmin && (button.hasAttribute("data-delete-module") || button.hasAttribute("data-delete-lesson") || button.hasAttribute("data-delete-assignment") || button.hasAttribute("data-delete-batch") || button.hasAttribute("data-delete-class-session"))) {
           const kind = button.hasAttribute("data-delete-module") ? "module" : button.hasAttribute("data-delete-lesson") ? "lesson" : button.hasAttribute("data-delete-batch") ? "batch" : button.hasAttribute("data-delete-class-session") ? "classSession" : "assignment";
           const id = Number(button.dataset[`delete${kind[0].toUpperCase()}${kind.slice(1)}`]);
@@ -4415,6 +4483,28 @@ if (isAdmin && event.target.id === "admin-instructors-batch") {
 
     return;
   }
+}
+if (isAdmin && (button.hasAttribute("data-instructor-setup-email") || button.hasAttribute("data-instructor-set-password"))) {
+  const sending=button.hasAttribute("data-instructor-setup-email");
+  const id=Number(sending?button.dataset.instructorSetupEmail:button.dataset.instructorSetPassword);
+  const instructor=adminInstructors.find(item=>Number(item.id)===id);
+  if(!instructor) return;
+  button.disabled=true;
+  try {
+    if(sending) {
+      if(!window.confirm("Send a new password setup link to "+instructor.email+"? Previous unused links will expire.")) return;
+      await apiJson(`/api/admin/instructors/${id}/account/setup-email`,{method:"POST"});
+      toast("Setup email sent. Ask the instructor to check inbox and spam.");
+    } else {
+      if(!window.confirm("Set a password for "+instructor.email+"? Use only for authorized recovery or testing.")) return;
+      const password=await askMaskedPassword("Set instructor password","New password (8–72 characters)",8);
+      if(password===null) return;
+      await apiJson(`/api/admin/instructors/${id}/account/password`,{method:"PATCH",body:JSON.stringify({password})});
+      toast("Password updated. Instructor can log in with the registered email.");
+    }
+  } catch(error) { toast("Account action failed: "+error.message); }
+  finally {button.disabled=false;}
+  return;
 }
 if (isAdmin && (button.hasAttribute("data-student-setup-email") || button.hasAttribute("data-student-set-password"))) {
   const sending=button.hasAttribute("data-student-setup-email");
@@ -4644,12 +4734,56 @@ if (
         }
       });
 
+      document.addEventListener("click", async event => {
+        const button=event.target.closest("[data-instructor-release-load],[data-admin-class-reviews]");
+        if(!button)return;
+        button.disabled=true;
+        try{
+          if(isInstructor&&button.dataset.instructorReleaseLoad) {
+            const id=Number(button.dataset.instructorReleaseLoad);
+            instructorReleaseTargets[id]=await apiJson("/api/instructors/me/assignment-releases/"+id);render();
+          }
+          if(isAdmin&&button.dataset.adminClassReviews) {
+            const id=Number(button.dataset.adminClassReviews);
+            adminClassReviewRows[id]=await apiJson("/api/admin/class-reviews/"+id);render();
+          }
+        }catch(e){toast(e.message);}finally{button.disabled=false;}
+      });
       document.addEventListener("submit", async event => {
         const form = event.target;
         if (form.id === "chat-form") return;
 
         event.preventDefault();
         const data = new FormData(form);
+        if (isAdmin && (form.dataset.directoryEdit || form.dataset.directoryStudentBatch || form.dataset.directoryInstructorBatch || form.dataset.directoryEditBatch)) {
+          try {
+            if(form.dataset.directoryEditBatch) {
+              await apiJson("/api/admin/directory/batches/"+Number(form.dataset.directoryEditBatch),{method:"PUT",body:JSON.stringify({name:String(data.get("name")).trim(),code:String(data.get("code")).trim()})});
+            } else if(form.dataset.directoryEdit) {
+              const kind=form.dataset.directoryEdit;
+              await apiJson("/api/admin/directory/"+kind+"/"+Number(form.dataset.id),{method:"PUT",body:JSON.stringify({fullName:String(data.get("fullName")).trim(),email:String(data.get("email")).trim()})});
+            } else if(form.dataset.directoryStudentBatch) {
+              await apiJson("/api/enrollments/"+Number(form.dataset.directoryStudentBatch)+"/batch",{method:"PUT",body:JSON.stringify({batchId:Number(data.get("batchId"))})});
+            } else {
+              await apiJson("/api/admin/directory/instructors/"+Number(form.dataset.directoryInstructorBatch)+"/batch",{method:"PUT",body:JSON.stringify({batchId:Number(data.get("batchId")),oldBatchId:data.get("oldBatchId")?Number(data.get("oldBatchId")):null})});
+            }
+            await loadAdminData(); if(page==="adminInstructors")await loadAdminInstructorDirectory(); render(); toast("Saved.");
+          }catch(e){toast("Could not save: "+e.message);}return;
+        }
+        if(isInstructor && form.dataset.instructorTargetRelease) {
+          try {
+            const path="/api/instructors/me/assignment-releases/"+Number(form.dataset.id);
+            await apiJson(path,{method:"PUT",body:JSON.stringify({type:form.dataset.instructorTargetRelease,targetId:Number(data.get("targetId")),released:event.submitter?.value==="true"})});
+            instructorReleaseTargets[form.dataset.id]=await apiJson(path);
+            await loadInstructorData();render();toast("Assignment release updated.");
+          }catch(e){toast(e.message);}return;
+        }
+        if(isStudent && form.dataset.classReview) {
+          try {
+            await apiJson("/api/class-reviews/me/"+Number(form.dataset.classReview),{method:"PUT",body:JSON.stringify({rating:Number(data.get("rating")),comment:String(data.get("comment")||"")})});
+            myClassReviews=await apiJson("/api/class-reviews/me");render();toast("Class review saved.");
+          }catch(e){toast(e.message);}return;
+        }
 
         if (isAdmin && (form.dataset.detailBatch || form.dataset.detailInstructorBatch || form.dataset.detailInstructorCourse)) {
           try {
@@ -4946,7 +5080,7 @@ if (form.dataset.instructorRelease && isInstructor) {
           const jsonHeaders = { "Content-Type": "application/json" };
           try {
          if (action === "student") {
-  await apiJson("/api/admin/student-onboarding", {
+  const created = await apiJson("/api/admin/student-onboarding", {
     method: "POST",
     headers: jsonHeaders,
     body: JSON.stringify({
@@ -4956,22 +5090,26 @@ if (form.dataset.instructorRelease && isInstructor) {
       allModules: data.has("allModules"), moduleIds: data.getAll("moduleIds").map(Number)
     })
   });
-} else if (action === "instructor" && isAdmin) {
-  await apiJson("/api/instructors", {
-    method: "POST",
-    headers: jsonHeaders,
-    body: JSON.stringify({
-      email: String(data.get("email") || "").trim()
-    })
+  let message="Student created and module access saved.";
+  if(data.has("sendSetup")) {
+    try { await apiJson(`/api/admin/students/${created.id}/account/setup-email`,{method:"POST"}); message+=" Setup email sent."; }
+    catch(e) { message+=" Email failed: "+e.message+". Resend from the student card."; }
+  }
+  adminStudentFilterSelected=true; adminStudentsCourseId=""; adminStudentsBatchId="";
+  await loadAdminData(); render(); toast(message); return;
+ } else if (action === "instructor" && isAdmin) {
+  const created=await apiJson("/api/admin/instructors/onboarding", {
+    method:"POST", headers:jsonHeaders,
+    body:JSON.stringify({fullName:String(data.get("fullName")||"").trim(),email:String(data.get("email")||"").trim()})
   });
-}  else if (action === "instructor" && isAdmin) {
-              await apiJson("/api/instructors", {
-                method: "POST", headers: jsonHeaders,
-                body: JSON.stringify({
-                  email: String(data.get("email") || "").trim(),
-                  password: String(data.get("password") || "")
-                })
-              });
+  let message="Instructor created. Send a setup link from their card.";
+  if(data.has("sendSetup")) {
+    try { await apiJson(`/api/admin/instructors/${created.id}/account/setup-email`,{method:"POST"}); message="Instructor created and setup email sent."; }
+    catch(e) { message="Instructor created, but email failed: "+e.message+". Use resend from the card."; }
+  }
+  adminInstructorFilterSelected=true; adminInstructorsCourseId=""; adminInstructorsBatchId="";
+  await loadAdminData(); adminInstructorDirectoryLoaded=false;
+  await loadAdminInstructorDirectory(); render(); toast(message); return;
             } else if (action === "course") {
               await apiJson("/api/courses", {
                 method: "POST", headers: jsonHeaders,
@@ -5026,7 +5164,8 @@ if (form.dataset.instructorRelease && isInstructor) {
                   instructions: String(data.get("instructions") || "").trim(),
                   points: Number(data.get("points")),
                   ...Object.fromEntries(["questionType","difficulty","evaluationMode","constraintsText","inputFormat","outputFormat","exampleInput1","exampleOutput1","exampleExplanation1","exampleInput2","exampleOutput2","exampleExplanation2","hint","starterCode","mcqOptions"].map(k=>[k,String(data.get(k)||"").trim()])),
-                  correctOption: data.get("correctOption") ? Number(data.get("correctOption")) : null
+                  correctOption: data.get("correctOption") ? Number(data.get("correctOption")) : null,
+                  testCases: data.get("questionType")==="CODING" && data.get("evaluationMode")==="AUTOMATIC" ? data.getAll("useTest").map(i=>({input:String(data.get("testInput"+i)||""),expectedOutput:String(data.get("testOutput"+i)||"")})) : []
                 })
               });
             } else if (action === "release") {
@@ -5306,7 +5445,10 @@ if (form.dataset.backendAssignment && !staff()) {
   const assignmentId = form.dataset.backendAssignment;
   const answer = String(data.get("answer") || "").trim();
 
-  if (!answer) return;
+  if (!answer || form.dataset.submitting) return;
+  form.dataset.submitting="true";
+  const submitButton=form.querySelector("button[type=submit],button:not([type])");
+  if(submitButton){submitButton.disabled=true;submitButton.textContent="Submitting…";}
 
   try {
     const result = await apiJson(`/api/assignments/${assignmentId}/submit`, {
@@ -5322,7 +5464,7 @@ if (form.dataset.backendAssignment && !staff()) {
     toast(result.status === "ACCEPTED" ? "Correct. Assignment accepted." : result.status === "NEEDS_CHANGES" ? "Not correct. Try again." : "Assignment submitted for review.");
   } catch (error) {
     toast("Submission failed: " + error.message);
-  }
+  } finally {delete form.dataset.submitting;if(submitButton){submitButton.disabled=false;submitButton.textContent="Submit solution";}}
 
   return;
 }
@@ -5427,7 +5569,7 @@ if (form.dataset.backendAssignment && !staff()) {
         }
 
         if (/streak|attendance|percent|progress/.test(q)) {
-          return "Open My performance to see your percentages and streak rules. Meeting links do not mark attendance. Your instructor records attendance in this demo.";
+          return "Open My performance to see your percentages and streak rules. Meeting links do not mark attendance. Your instructor records attendance in the academy dashboard.";
         }
 
         if (/mentor|credit/.test(q)) {
@@ -5444,7 +5586,7 @@ if (form.dataset.backendAssignment && !staff()) {
         }
 
         if (/live|class|batch|schedule/.test(q)) {
-          return "Your selected batch's classes appear in Classroom and Courses & curriculum. Choose a scheduled class to find its published meeting link. Java Batch A follows Monday, Wednesday and Friday; DSA Batch B follows Tuesday, Thursday and Saturday.";
+          return "Your selected batch's classes appear in Classroom and Courses & curriculum. Choose a scheduled class to find its published meeting link. Your schedule depends on the batch assigned by the academy.";
         }
 
         return "I can help you find classes, recordings, assignments, attendance, updates and support. This assistant uses prepared FAQ answers.";
@@ -5476,6 +5618,7 @@ if (form.dataset.backendAssignment && !staff()) {
       };
 
       async function startDashboard() {
+        dashboardReady=false;dashboardLoadError="";render();
         try {
           signedInAccount = await apiJson("/api/account/me");
           if (isAdmin) {
@@ -5528,19 +5671,25 @@ if (form.dataset.backendAssignment && !staff()) {
             backendCurriculum = curriculumData;
             backendLessonFeedback = Array.isArray(lessonFeedbackData) ? lessonFeedbackData : [];
             backendClassSessions = Array.isArray(classSessionData) ? classSessionData : [];
+            myClassReviews=await apiJson("/api/class-reviews/me").catch(()=>[]);
             backendStudentSupportSessions = Array.isArray(studentSupportSessionData)
               ? studentSupportSessionData
               : [];
             studentProfile = studentProfileData;
             backendCurriculumError = curriculumData === null ? backendCurriculumError : null;
           }
+          dashboardReady=true;
         } catch (error) {
+          dashboardLoadError=error.message;
           toast("Could not load dashboard data: " + error.message);
         }
         render();
       }
 
       hydrateIcons();
+      const brandImage=new Image(); brandImage.onload=()=>document.querySelectorAll(".brand .logo").forEach(node=>{
+        const img=brandImage.cloneNode();img.className="dashboard-logo";img.alt="Codrax Academy";img.width=46;img.height=46;node.replaceWith(img);
+      });brandImage.src="./images/logo.png";
       chatMessage(
         "Welcome to your Codrax classroom. Ask me about recordings, assignments, progress, updates or support."
       );
